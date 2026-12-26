@@ -119,3 +119,9 @@ def test_scan_without_ebay():
     r = S.scan(197, "Umbreon", S.options("{}"), man, None, FakePsa({"66666666": OK}), P(), {"EUR": 1, "USD": 1.1})
     assert not r["warnings"] and r["ebay"] is False
     assert [(c["id"], len(c["listings"]), c["value"]["median_eur"]) for c in r["cards"]] == [("evs", 1, 3000), ("tas", 0, 363.64)]
+
+def test_psa_not_approved(monkeypatch):
+    def deny(*a, **k): raise S.ApiError(403, '{"Message":"Access to this API is limited to approved customers."}')
+    monkeypatch.setattr(S, "http", deny)
+    p = S.Psa("t", {})
+    assert p.lookup("65821932") == ("unavailable", None) and p.exhausted and "approvato" in p.reason

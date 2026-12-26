@@ -116,7 +116,7 @@ async function scan(ids) {
   if (!S.token) { openSettings(true); return; }
   const req = `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const { fee, import: imp, ...options } = S.settings;
-  const manual = Object.fromEntries(ids.filter((i) => S.manual[i]?.length).map((i) => [i, S.manual[i]]));
+  const manual = Object.fromEntries(ids.filter((i) => S.manual[i]?.length).map((i) => [i, S.manual[i].map(({ card, checked, ...m }) => m)]));
   const started = Date.now();
   ids.forEach((i) => { S.pending[i] = { req, started }; }); save(); render();
   try {
@@ -166,9 +166,26 @@ function finish(id, res) {
 // ---------- calcoli ----------
 const landed = (l) => (l.price_eur + (l.ship_eur || 0)) * (l.country && !EU.has(l.country) ? 1 + S.settings.import / 100 : 1);
 const net = (c, l) => (c.value ? c.value.median_eur * (1 - S.settings.fee / 100) - landed(l) : null);
-function view(res) {
-  return (res?.cards || []).map((c) => {
-    const ls = c.listings.filter((l) => !S.onlyOk || l.status === 'verified').map((l) => ({ ...l, net: net(c, l) })).sort((a, b) => (b.status === 'verified') - (a.status === 'verified') || (b.net ?? -1e9) - (a.net ?? -1e9));
+// Unisce ai risultati le offerte aggiunte a mano: l'esito di PSA, se c'è, vince sulla conferma personale.
+function merged(id) {
+  const mine = S.manual[id] || [], done = new Set(), same = (l) => mine.find((m) => m.url === l.url && m.cert === l.cert);
+  const cards = (S.results[id]?.cards || []).map((c) => ({ ...c, listings: c.listings.filter((l) => {
+    if (!l.manual) return true;
+    const m = same(l);
+    if (!m || (l.status === 'unchecked' && m.card)) return false;
+    done.add(m); return true;
+  }) })).filter((c) => c.lead || c.listings.length);
+  for (const m of mine) {
+    if (!m.card || done.has(m)) continue;
+    let c = cards.find((x) => x.id === m.card.id);
+    if (!c) cards.push(c = { ...m.card, listings: [] });
+    c.listings.push({ platform: m.platform, url: m.url, seller: m.seller, price_eur: m.price, ship_eur: m.ship, cert: m.cert, manual: true, sure: true, status: m.checked ? 'verified' : 'unchecked', own: m });
+  }
+  return cards;
+}
+function view(id) {
+  return merged(id).map((c) => {
+    const ls = c.listings.filter((l) => !S.onlyOk || l.manual || l.status === 'verified').map((l) => ({ ...l, net: net(c, l) })).sort((a, b) => (b.status === 'verified') - (a.status === 'verified') || (b.net ?? -1e9) - (a.net ?? -1e9));
     const ok = ls.filter((l) => l.status === 'verified' && l.net != null);
     return { ...c, ls, best: ok.length ? ok[0].net : null };
   }).filter((c) => c.ls.length || c.lead).sort((a, b) => (b.best ?? -1e9) - (a.best ?? -1e9) || (b.value?.median_eur ?? 0) - (a.value?.median_eur ?? 0));
@@ -185,9 +202,10 @@ function listing(id, c, l) {
     el('div', {},
       el('p', {}, l.manual ? 'Venditore controllato da te' : `${l.feedback_pct.toLocaleString('it-IT')}% positivi su ${l.feedback_n.toLocaleString('it-IT')} feedback`, l.country ? `, da ${l.country}` : ''),
       el('p', {}, `Costo totale stimato ${eur(landed(l))}`, l.ship_eur == null ? ', spedizione da verificare' : '', extra ? ', import incluso' : '', l.net != null ? `. Margine ${eur(l.net, true)}` : ''),
-      el('p', { className: `st ${l.status}` }, STATUS[l.status] || l.status, l.note ? `: ${l.note}` : ''),
+      el('p', { className: `st ${l.status}` }, l.own?.checked ? 'Seriale confermato da te' : STATUS[l.status] || l.status, l.note ? `: ${l.note}` : ''),
       l.status === 'verified' && pct < 0.5 ? el('p', { className: 'st mismatch' }, 'Prezzo molto sotto il mercato: controlla con cura prima di comprare') : null,
-      l.cert ? el('p', {}, link(`Seriale ${l.cert} su PSA`, `https://www.psacard.com/cert/${encodeURIComponent(l.cert)}`)) : null));
+      l.cert ? el('p', {}, link(`Seriale ${l.cert} su PSA`, `https://www.psacard.com/cert/${encodeURIComponent(l.cert)}`)) : null,
+      l.own ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: Boolean(l.own.checked), onchange: (e) => { l.own.checked = e.target.checked; save(); render(); } }), 'Su PSA è questa carta, voto 10, come in foto') : null));
 }
 function cardView(id, c) {
   const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
@@ -205,12 +223,13 @@ function cardView(id, c) {
     v && v.n < 5 ? el('p', { className: 'msg warn' }, 'Poche vendite: il valore è poco affidabile.') : null,
     v && c.listings.some((l) => !l.sure) ? el('p', { className: 'msg warn' }, 'Abbinamento incerto: controlla set e variante.') : null,
     c.ls.map((l) => listing(id, c, l)),
+    v ? el('button', { onclick: () => openManual(id, c.id) }, 'Aggiungi offerta per questa carta') : null,
     el('p', { className: 'msg' }, 'Cerca anche su ', link('Cardmarket', `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${q}`), ', ', link('Vinted', `https://www.vinted.it/catalog?search_text=${q}%20PSA%2010`),
       c.page ? [' o apri lo ', link('storico vendite', c.page)] : null, '.'));
 }
 function targetView(id) {
-  const r = S.results[id], p = S.pending[id], cards = view(r), mine = S.manual[id] || [];
-  const hidden = (r?.cards || []).flatMap((c) => c.listings).filter((l) => l.status !== 'verified').length;
+  const r = S.results[id], p = S.pending[id], cards = view(id), mine = S.manual[id] || [];
+  const hidden = merged(id).flatMap((c) => c.listings).filter((l) => l.status !== 'verified' && !l.manual).length;
   const sub = p ? 'Ricerca in corso, di solito qualche minuto' : r?.scanned_at ? `${cards.length} ${cards.length === 1 ? 'carta' : 'carte'} · ${when(r.scanned_at)}` : 'Mai cercato';
   const best = cards[0]?.best;
   return el('details', { className: 'target', open: !S.closed.includes(id), ontoggle: (e) => { if (e.target.classList.contains('target')) { toggle('closed', id, !e.target.open); drawToggle(); } } },
@@ -223,7 +242,7 @@ function targetView(id) {
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
-      r?.ebay === false ? el('p', { className: 'msg' }, 'eBay non è collegato. Queste sono le carte PSA 10 di maggior valore tra quelle trovate: cercale su Cardmarket e usa “Aggiungi offerta” per verificare seriale e margine.') : null,
+      r?.ebay === false ? el('p', { className: 'msg' }, 'eBay non è collegato. Queste sono le carte PSA 10 di maggior valore tra quelle trovate: cercale su Cardmarket e aggiungi le offerte che trovi per calcolare il margine.') : null,
       mine.map((m, i) => el('p', { className: 'msg' }, 'Offerta tua: ', link(`${m.seller}, ${eur(m.price)}`, m.url), ' ', el('button', { className: 'link', onclick: () => { S.manual[id].splice(i, 1); save(); render(); } }, 'Togli'))),
       cards.map((c) => cardView(id, c)),
       r?.cards && !cards.length ? el('p', { className: 'msg' }, r.ebay === false ? 'Nessuna carta con vendite PSA 10 recenti.' : r.stats ? `Nessuna offerta conveniente con seriale verificato. Annunci trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : 'Nessuna offerta trovata.') : null,
@@ -264,14 +283,21 @@ $('settings-form').addEventListener('submit', (e) => {
   save(); $('settings').close(); render(); toast('Impostazioni salvate');
 });
 let manualFor;
-function openManual(id) { manualFor = id; $('manual-form').reset(); $('manual-title').textContent = `Aggiungi un’offerta per ${label(id)}`; $('manual').showModal(); }
+function openManual(id, card) {
+  manualFor = id; $('manual-form').reset();
+  $('m-card').replaceChildren(el('option', { value: '' }, 'Riconosci dal seriale (serve l’API PSA)'), ...merged(id).filter((c) => c.value).map((c) => el('option', { value: c.id }, `${c.name}, ${c.set}`)));
+  $('m-card').value = card || '';
+  $('manual-title').textContent = `Aggiungi un’offerta per ${label(id)}`; $('manual').showModal();
+}
 $('manual-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const url = safeUrl($('m-url').value);
   if (!url) return toast('Il link deve iniziare con https://');
   const host = new URL(url).hostname.replace(/^www\./, '');
-  (S.manual[manualFor] ||= []).push({ url, platform: host === 'cardmarket.com' ? 'Cardmarket' : host, cert: $('m-cert').value.trim(), price: Number($('m-price').value), ship: Number($('m-ship').value || 0), seller: $('m-seller').value.trim() });
-  save(); $('manual').close(); render(); toast('Offerta aggiunta. Premi Aggiorna per verificarla');
+  const c = merged(manualFor).find((x) => x.id === $('m-card').value);
+  const card = c && { id: c.id, name: c.name, set: c.set, page: c.page, value: c.value, pop10: c.pop10 };
+  (S.manual[manualFor] ||= []).push({ url, card, platform: host === 'cardmarket.com' ? 'Cardmarket' : host, cert: $('m-cert').value.trim(), price: Number($('m-price').value), ship: Number($('m-ship').value || 0), seller: $('m-seller').value.trim() });
+  save(); $('manual').close(); render(); toast(card ? 'Offerta aggiunta: ora controlla il seriale su PSA' : 'Offerta aggiunta. Premi Aggiorna per verificarla');
 });
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 $('open-settings').addEventListener('click', () => openSettings());

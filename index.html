@@ -74,7 +74,8 @@
 <dialog id="manual" aria-labelledby="manual-title">
   <form id="manual-form">
     <h2 id="manual-title">Aggiungi un’offerta</h2>
-    <p class="hint">Per Cardmarket e altri siti senza accesso automatico. Il seriale è sull’etichetta PSA nella foto. Alla prossima ricerca viene controllato e confrontato con le vendite.</p>
+    <p class="hint">Per Cardmarket e altri siti senza accesso automatico. Il seriale è sull’etichetta PSA nella foto. </p>
+    <label>Carta <select id="m-card"></select></label>
     <label>Link all’offerta <input id="m-url" type="url" required placeholder="https://www.cardmarket.com/…"></label>
     <label>Seriale PSA <input id="m-cert" inputmode="numeric" pattern="\d{7,9}" required title="Da 7 a 9 cifre"></label>
     <div class="grid">

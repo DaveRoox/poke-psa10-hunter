@@ -23,7 +23,7 @@ Senza chiavi eBay l'app mostra le carte PSA 10 di maggior valore tra quelle trov
    | Nome | Dove si ottiene |
    |---|---|
    | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | https://developer.ebay.com/my/keys (Production) |
-   | `PSA_TOKEN` | https://www.psacard.com/publicapi (100 richieste al giorno) |
+   | `PSA_TOKEN` | https://www.psacard.com/publicapi (100 richieste al giorno). PSA deve approvare l'account: finché risponde "limited to approved customers" i seriali si confermano a mano |
    | `POKEINVEST_KEY` | https://www.pokeinvest.io/developers (1.000 richieste al mese) |
 
 3. **Token GitHub** da incollare nelle impostazioni dell'app: fine-grained, solo questo repository, permesso *Actions: Read and write*.

@@ -160,7 +160,7 @@ class Ebay:
 class Psa:
     """Cache dei certificati: il piano gratuito PSA concede 100 richieste al giorno."""
     def __init__(self, token, cache):
-        self.token, self.cache, self.exhausted, self.calls = token, cache, False, 0
+        self.token, self.cache, self.exhausted, self.calls, self.reason = token, cache, False, 0, None
 
     def lookup(self, cert):
         """-> ('ok', dati) | ('missing', None) | ('unavailable', None)"""
@@ -175,6 +175,9 @@ class Psa:
         except ApiError as e:
             if e.status in (401, 403, 429):
                 self.exhausted = True
+                self.reason = ("PSA non ha ancora approvato il tuo account per l'API: i seriali vanno controllati a mano"
+                               if "approved customers" in e.body else "Limite giornaliero PSA raggiunto" if e.status == 429
+                               else "PSA rifiuta il token: controlla il secret PSA_TOKEN")
             print("PSA:", e)
             return "unavailable", None
         c = (r or {}).get("PSACert")
@@ -300,7 +303,7 @@ def verify(psa, name, coded, ocr, declared):
     for num, sure in cands:
         st, c = psa.lookup(num)
         if st == "unavailable":
-            return "unchecked", num, None, "PSA non raggiungibile o limite giornaliero esaurito"
+            return "unchecked", num, None, None
         if st == "ok":
             if has_name(c.get("Subject"), name) and is_ten(c):
                 return "verified", num, c, None
@@ -420,7 +423,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
         elif st == "missing":
             l["status"], l["note"] = "missing", "Il seriale non esiste su PSA"
         else:
-            l["status"], l["note"] = "unchecked", "PSA non raggiungibile o limite giornaliero esaurito"
+            l["status"], l["note"] = "unchecked", None
         top.append(l)
 
     seen = {}
@@ -455,7 +458,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
         for c in leads(pi, name, opt["max_checks"], rates, warnings):
             cards.setdefault(c["id"], c)
     if psa.exhausted:
-        warnings.append("Limite giornaliero PSA raggiunto o token non valido")
+        warnings.append(psa.reason)
     return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats, "ebay": bool(ebay),
             "warnings": list(dict.fromkeys(warnings))}
 
