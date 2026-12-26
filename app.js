@@ -217,9 +217,10 @@ function listing(id, c, l) {
 function cardView(id, c) {
   const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
   const v = c.value, q = encodeURIComponent(`${name.replace(/\[.*?\]/g, '').trim()} ${num || ''}`.trim());
+  const thumb = safeUrl(c.image) || safeUrl(c.ls.find((l) => l.image)?.image);
   const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
   return el('details', { className: 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
-    el('summary', {}, el('span', { className: 'chev' }),
+    el('summary', {}, el('span', { className: 'chev' }), thumb ? el('img', { className: 'thumb', src: thumb, alt: `Carta ${name}`, loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
       el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, c.ls.length ? `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}` : 'nessuna offerta aggiunta'].filter(Boolean).join(' · '))),
       el('div', { className: 'gain' }, !c.ls.length ? [el('b', {}, eur(c.value.median_eur)), el('small', {}, 'valore')] : [el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine')])),
     el('dl', { className: 'facts' },
@@ -227,6 +228,7 @@ function cardView(id, c) {
       v ? fact('Intervallo', `${eur(v.low_eur)} – ${eur(v.high_eur)}`) : null,
       v ? fact('Vendite', v.from ? `${v.n}, ${day(v.from)} – ${day(v.to)}` : `${v.n}${v.days ? ` in ${v.days} giorni` : ''}`) : null,
       c.pop10 != null ? fact('Popolazione PSA', c.pop10.toLocaleString('it-IT')) : null),
+    v?.days > 90 ? el('p', { className: 'msg warn' }, 'Nessuna vendita sufficiente negli ultimi 90 giorni: il valore si basa su vendite più vecchie.') : null,
     v && v.n < 5 ? el('p', { className: 'msg warn' }, 'Poche vendite: il valore è poco affidabile.') : null,
     v && c.listings.some((l) => !l.sure) ? el('p', { className: 'msg warn' }, 'Abbinamento incerto: controlla set e variante.') : null,
     c.ls.map((l) => listing(id, c, l)),
@@ -324,7 +326,7 @@ $('manual-form').addEventListener('submit', (e) => {
   if (!url) return toast('Il link deve iniziare con https://');
   const host = new URL(url).hostname.replace(/^www\./, '');
   const c = merged(manualFor).find((x) => x.id === $('m-card').value);
-  const card = c && { id: c.id, name: c.name, set: c.set, page: c.page, value: c.value, pop10: c.pop10 };
+  const card = c && { id: c.id, name: c.name, set: c.set, page: c.page, image: c.image, value: c.value, pop10: c.pop10 };
   (S.manual[manualFor] ||= []).push({ url, card, platform: host === 'cardmarket.com' ? 'Cardmarket' : host, cert: $('m-cert').value.trim(), price: Number($('m-price').value), ship: Number($('m-ship').value || 0), seller: $('m-seller').value.trim() });
   save(); $('manual').close(); render(); toast(card ? 'Offerta aggiunta: ora controlla il seriale su PSA' : 'Offerta aggiunta. Premi Aggiorna per verificarla');
 });

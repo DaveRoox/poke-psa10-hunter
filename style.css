@@ -59,6 +59,8 @@ details[open] > summary .chev { transform: rotate(45deg); }
 .card { border-top: 1px solid var(--line); }
 .card > summary { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
 .card h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.thumb { width: 50px; height: 70px; object-fit: contain; border-radius: 4px; background: var(--wash); flex: none; transition: width .15s, height .15s; }
+.card[open] > summary .thumb { width: 118px; height: 165px; }
 .gain { text-align: right; font-variant-numeric: tabular-nums; }
 .gain b { display: block; font-size: 1.05rem; white-space: nowrap; }
 .gain small { color: var(--soft); white-space: nowrap; }

@@ -218,7 +218,7 @@ class PokeInvest:
                     and s.get("status") != "held"]
             p = [s["price_usd"] for s in rows]
             d = sorted(s["date"][:10] for s in rows if s.get("date"))
-            self._v[cid] = {"n": len(p), "median_usd": statistics.median(p) if p else None,
+            self._v[cid] = {"tcg": r.get("tcgplayer_id"), "n": len(p), "median_usd": statistics.median(p) if p else None,
                             "low_usd": min(p, default=None), "high_usd": max(p, default=None),
                             "from": d[0] if d else None, "to": d[-1] if d else None}
         return self._v[cid]
@@ -353,6 +353,10 @@ def in_eur(v, rates):
         k + "_eur": round(v[k + "_usd"] / rates["USD"], 2) for k in ("median", "low", "high")}
 
 
+def preview(tcg):
+    return f"https://tcgplayer-cdn.tcgplayer.com/product/{tcg}_in_400x400.jpg" if str(tcg or "").isdigit() else None
+
+
 def is_deal(cost, value, opt):
     """Carta di valore e offerta sensibilmente sotto il valore di mercato."""
     return bool(value and value >= opt["min_value"] and cost <= value * (1 - opt["min_discount"] / 100))
@@ -376,6 +380,8 @@ def leads(pi, name, opt, rates, warnings):
                  "median_eur": round(g["median_usd"] / rates["USD"], 2), "low_eur": round((g.get("low_usd") or g["median_usd"]) / rates["USD"], 2),
                  "high_eur": round((g.get("high_usd") or g["median_usd"]) / rates["USD"], 2)}
             live, found = p.get("best_live_listing"), []
+            if live:
+                print(f"  {c['name']}: offerta {live.get('grade')} a {live.get('total_usd')} USD, valore PSA 10 {g['median_usd']}")
             if live and live.get("total_usd") and re.fullmatch(r"(PSA )?10(\.0)?", str(live.get("grade"))):
                 cost = round(live["total_usd"] / rates["USD"], 2)
                 if is_deal(cost, v["median_eur"], opt):
@@ -385,7 +391,7 @@ def leads(pi, name, opt, rates, warnings):
                     found = [{"platform": "eBay" if host.startswith("ebay.") else host, "title": c["name"], "url": live["url"],
                               "image": None, "price_eur": cost, "ship_eur": 0, "country": None, "seller": None, "feedback_pct": None,
                               "feedback_n": None, "status": "unchecked", "note": None, "cert": None, "sure": True, "tip": True}]
-            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "value": v,
+            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "image": preview(p.get("tcgplayer_id")), "value": v,
                         "pop10": (p.get("population") or {}).get("psa_10"), "listings": found, "lead": True})
     except ApiError as e:
         warnings.append("PokeInvest: dati non disponibili" + (" (chiave non valida o limite esaurito)" if e.status in (401, 403, 429) else f" (HTTP {e.status})"))
@@ -475,9 +481,10 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
                     value = pi.value(cid)
                 except ApiError as e:
                     warnings.append("PokeInvest: vendite non disponibili" + (" (serve la chiave o il limite è esaurito)" if e.status in (401, 403, 429) else ""))
+            image = preview((value or {}).get("tcg"))
             value = in_eur(value, rates)
             cards[cid] = {"id": cid, "name": c["name"] if c else l["title"], "set": c["set"] if c else "",
-                          "page": c["page_url"] if c else None, "value": value, "pop10": None, "listings": []}
+                          "page": c["page_url"] if c else None, "image": image, "value": value, "pop10": None, "listings": []}
         if cert:
             cards[cid]["pop10"] = cert.get("TotalPopulation")
         cards[cid]["listings"].append(l)
