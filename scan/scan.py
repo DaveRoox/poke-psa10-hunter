@@ -1,0 +1,527 @@
+"""Cerca carte PSA 10 in vendita, verifica i seriali e calcola il valore di mercato.
+
+Gira su GitHub Actions. Le chiavi arrivano dai secrets, i risultati finiscono nel branch `data`.
+Usa solo API ufficiali: eBay Browse, PSA Public API, PokeInvest, cambi BCE.
+"""
+import base64, io, json, os, re, statistics, sys, time, unicodedata
+import urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone
+from xml.etree import ElementTree
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EU = set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split())
+CATEGORY = "183454"  # CCG Individual Cards
+SUFFIX = set("v vmax vstar ex gx lv x break star prime legend tag team holo".split())
+EXCLUDE = re.compile(
+    r"\b(proxy|replica|custom|fan ?art|orica|lot|lotto|bundle|repack|mystery|psa ?ready|candidate|"
+    r"potential|potenziale|empty|vuot[ao]|case only|label only|metal card|gold plated|digital)\b|10\s*\?", re.I)
+PSA10 = re.compile(r"\bPSA\s*[-:]?\s*(?:GEM\s*(?:MT|MINT)?\s*)?10\b", re.I)
+OTHER_GRADE = re.compile(r"\b(?:PSA\s*[1-9](?:\.5)?(?!\d)|BGS|CGC|SGC|TAG\s*10|ACE\s*10|PCA|GRAAD|AOG)\b", re.I)
+
+
+class ApiError(Exception):
+    def __init__(self, status, body=""):
+        super().__init__(f"HTTP {status}: {body[:160]}")
+        self.status, self.body = status, body
+
+
+def http(url, headers=None, data=None, method=None, raw=False, tries=3):
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, data=data, method=method,
+                                         headers={"User-Agent": "poke-psa10-hunter", **(headers or {})})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                body = r.read()
+                return body if raw else (json.loads(body) if body.strip() else None)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf8", "replace")
+            if e.code in (500, 502, 503, 504) and i < tries - 1:
+                time.sleep(2 * (i + 1)); continue
+            raise ApiError(e.code, body)
+        except (urllib.error.URLError, TimeoutError) as e:
+            if i == tries - 1:
+                raise ApiError(0, str(e))
+            time.sleep(2 * (i + 1))
+
+
+# ---------- testo ----------
+def norm(s):
+    s = unicodedata.normalize("NFKD", (s or "").replace("♀", " f").replace("♂", " m"))
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return re.sub(r"[^a-z0-9]+", " ", re.sub(r"['’.]", "", s)).strip()
+
+
+def toks(s):
+    return norm(s).split()
+
+
+def has_name(text, name):
+    """'Mew' non deve trovare 'Mewtwo', 'Porygon' non deve trovare 'Porygon-Z'."""
+    t, n = f" {norm(text)} ", norm(name)
+    if n == "porygon":
+        return bool(re.search(r" porygon (?![z2] )", t))
+    return f" {n} " in t
+
+
+def norm_num(s):
+    s = re.sub(r"[^A-Z0-9]", "", str(s or "").split("/")[0].upper())
+    m = re.fullmatch(r"([A-Z]*)0*(\d+)([A-Z]*)", s)
+    return "".join(m.groups()) if m else s
+
+
+def title_numbers(title):
+    out = []
+    for p in (r"\b([A-Z]{0,4}\d{1,3}[a-z]?)\s*/\s*[A-Z]{0,4}-?[A-Z]?\d{1,3}\b", r"#\s*([A-Z]{0,4}\d{1,3}[a-z]?)\b",
+              r"\b((?:SWSH|SVP|SM|XY|BW|DP|HGSS|TG|GG|SV|MEP)\s?\d{2,3})\b", r"\bNo\.?\s?(\d{1,3})\b",
+              r"(?<![\d/.])\b(\d{3})\b(?!\s*/)"):
+        for m in re.finditer(p, title, re.I):
+            n = norm_num(m.group(1))
+            if n and n not in out:
+                out.append(n)
+    return out
+
+
+# ---------- abbinamento annuncio -> carta del catalogo ----------
+JP = re.compile(r"\b(japanese|japan|jpn|jp|giapponese|japonais|japonesa?|japanisch)\b", re.I)
+OTHER_LANG = re.compile(r"\b(chinese|korean|thai|indonesian|cinese|coreana?|german|deutsch|french|fran[cç]ais|"
+                        r"spanish|espa[nñ]ol|italian[oa]?|portuguese|dutch)\b", re.I)
+VARIANTS = {"1st edition": re.compile(r"\b(1st|first|1a|prima)\s*(ed\b|edition|edizione)|1\.\s*edition", re.I),
+            "shadowless": re.compile(r"shadowless", re.I),
+            "reverse holo": re.compile(r"\breverse|\brev\b", re.I)}
+SET_NOISE = set("the and pokemon japanese set of".split())
+
+
+def match_card(cards, title, cert=None):
+    """Ritorna (carta, affidabile). Nel dubbio sceglie il valore piu' basso o nessuna carta."""
+    brand = f"{cert.get('Year','')} {cert.get('Brand','')} {cert.get('Variety') or ''}" if cert else ""
+    full = f"{title} {cert.get('Subject','')} {brand}" if cert else title
+    if cert and re.fullmatch(r"pokemon (game|base set)", norm(cert.get("Brand"))):
+        brand += " base set"
+    nums = [norm_num(cert["CardNumber"])] if cert and cert.get("CardNumber") else title_numbers(title)
+    source = cert.get("Brand", "") if cert else title
+    if OTHER_LANG.search(source):
+        return None, False
+    jp, words, hits = bool(JP.search(source)), set(toks(full)), []
+    variant_src = f"{cert.get('Variety') or ''} {cert.get('Brand','')}" if cert else title
+    for c in cards:
+        if c.get("type") != "card" or norm_num(c.get("number")) not in nums:
+            continue
+        if jp != ("japan" in norm(c["set"])):
+            continue
+        base = re.sub(r"\[.*?\]|\(.*?\)|#\S+", " ", c["name"])
+        if any(t not in words for t in toks(base) if t not in SUFFIX):
+            continue
+        tags = " ".join(re.findall(r"\[(.*?)\]", c["name"])).lower()
+        if any((v in tags) != bool(rx.search(variant_src)) for v, rx in VARIANTS.items()):
+            continue
+        st = [t for t in toks(c["set"]) if t not in SET_NOISE] or toks(c["set"])
+        in_brand = bool(cert) and all(t in toks(brand) for t in st)
+        in_title = all(t in words for t in st)
+        if in_brand or in_title:
+            hits.append((in_brand, frozenset(st), sum(t in words for t in toks(base)), c))
+    if any(h[0] for h in hits):
+        hits = [h for h in hits if h[0]]
+    hits = [h for h in hits if not any(h[1] < o[1] for o in hits)]
+    if not hits:
+        return None, False
+    best = max(h[2] for h in hits)
+    hits = [h for h in hits if h[2] == best]
+    hits.sort(key=lambda h: h[3].get("psa_10_usd") or 0)
+    return hits[0][3], len(hits) == 1
+
+
+# ---------- fonti ----------
+class Ebay:
+    def __init__(self, cid, secret):
+        auth = base64.b64encode(f"{cid}:{secret}".encode()).decode()
+        r = http("https://api.ebay.com/identity/v1/oauth2/token",
+                 {"Authorization": "Basic " + auth, "Content-Type": "application/x-www-form-urlencoded"},
+                 urllib.parse.urlencode({"grant_type": "client_credentials",
+                                         "scope": "https://api.ebay.com/oauth/api_scope"}).encode())
+        self.token = r["access_token"]
+
+    def headers(self, market, country):
+        return {"Authorization": "Bearer " + self.token, "X-EBAY-C-MARKETPLACE-ID": market,
+                "X-EBAY-C-ENDUSERCTX": "contextualLocation=" + urllib.parse.quote(f"country={country}")}
+
+    def search(self, name, market, country, min_price):
+        q = urllib.parse.urlencode({
+            "q": f"{name} PSA 10", "category_ids": CATEGORY, "limit": 200,
+            "filter": f"conditionIds:{{2750}},buyingOptions:{{FIXED_PRICE}},deliveryCountry:{country},"
+                      f"price:[{min_price}],priceCurrency:{ {'EBAY_US':'USD','EBAY_GB':'GBP'}.get(market,'EUR') }"})
+        r = http("https://api.ebay.com/buy/browse/v1/item_summary/search?" + q, self.headers(market, country))
+        return r.get("itemSummaries", [])
+
+    def item(self, item_id, market, country):
+        return http("https://api.ebay.com/buy/browse/v1/item/" + urllib.parse.quote(item_id, safe=""),
+                    self.headers(market, country))
+
+
+class Psa:
+    """Cache dei certificati: il piano gratuito PSA concede 100 richieste al giorno."""
+    def __init__(self, token, cache):
+        self.token, self.cache, self.exhausted, self.calls = token, cache, False, 0
+
+    def lookup(self, cert):
+        """-> ('ok', dati) | ('missing', None) | ('unavailable', None)"""
+        if cert in self.cache:
+            return "ok", self.cache[cert]
+        if self.exhausted or not self.token:
+            return "unavailable", None
+        try:
+            self.calls += 1
+            r = http(f"https://api.psacard.com/publicapi/cert/GetByCertNumber/{cert}",
+                     {"Authorization": "bearer " + self.token}, tries=1)
+        except ApiError as e:
+            if e.status in (401, 403, 429):
+                self.exhausted = True
+            print("PSA:", e)
+            return "unavailable", None
+        c = (r or {}).get("PSACert")
+        if c and c.get("CertNumber"):
+            self.cache[cert] = {k: c.get(k) for k in ("CertNumber", "Year", "Brand", "CardNumber", "Subject", "Variety",
+                                                      "CardGrade", "GradeDescription", "TotalPopulation", "ItemStatus")}
+            return "ok", self.cache[cert]
+        msg = norm((r or {}).get("ServerMessage"))
+        return ("missing" if "no data" in msg or "invalid cert" in msg else "unavailable"), None
+
+
+class PokeInvest:
+    BASE = "https://www.pokeinvest.io/api/"
+
+    def __init__(self, key):
+        self.h, self._s, self._v = ({"X-API-Key": key} if key else {}), {}, {}
+
+    def search(self, q):
+        if q not in self._s:
+            url = self.BASE + "search?" + urllib.parse.urlencode({"q": q, "limit": 25})
+            try:
+                self._s[q] = http(url).get("cards", [])
+            except ApiError as e:
+                if e.status not in (401, 429) or not self.h:
+                    raise
+                self._s[q] = http(url, self.h).get("cards", [])
+        return self._s[q]
+
+    def value(self, cid):
+        """Ultime 100 vendite PSA 10 oppure ultimi 90 giorni, il limite che arriva prima.
+        Salva solo statistiche: l'elenco delle vendite non e' ridistribuibile."""
+        if cid not in self._v:
+            r = http(f"{self.BASE}sales/{cid}?grade=PSA+10&days=90&limit=100", self.h)
+            rows = [s for s in r.get("sales", []) if not s.get("outlier") and s.get("price_usd")
+                    and s.get("status") != "held"]
+            p = [s["price_usd"] for s in rows]
+            d = sorted(s["date"][:10] for s in rows if s.get("date"))
+            self._v[cid] = {"n": len(p), "median_usd": statistics.median(p) if p else None,
+                            "low_usd": min(p, default=None), "high_usd": max(p, default=None),
+                            "from": d[0] if d else None, "to": d[-1] if d else None}
+        return self._v[cid]
+
+
+def ecb_rates():
+    x = ElementTree.fromstring(http("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", raw=True))
+    return {"EUR": 1.0, **{e.get("currency"): float(e.get("rate")) for e in x.iter() if e.get("currency")}}
+
+
+# ---------- lettura seriale dalla foto ----------
+CERT_URL = re.compile(r"psacard\.com/cert/(\d{7,9})", re.I)
+
+
+def read_photo(data):
+    """-> (seriali da QR/codice a barre, seriali letti con OCR)"""
+    import zxingcpp, pytesseract
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("L")
+    coded, ocr = [], []
+    for scale in (1, 2):
+        big = im.resize((im.width * scale, im.height * scale)) if scale > 1 else im
+        for b in zxingcpp.read_barcodes(big):
+            m = CERT_URL.search(b.text) or re.fullmatch(r"0*(\d{7,9})", b.text.strip())
+            if m and m.group(1) not in coded:
+                coded.append(m.group(1))
+        if coded:
+            return coded, []
+    top = im.crop((0, 0, im.width, int(im.height * .42)))
+    f = max(1, min(3, 2400 / top.width))
+    top = ImageOps.autocontrast(top.resize((int(top.width * f), int(top.height * f))))
+    for psm in (11, 6):
+        for m in re.findall(r"(?<!\d)\d{8,9}(?!\d)", pytesseract.image_to_string(top, config=f"--psm {psm}")):
+            if m not in ocr:
+                ocr.append(m)
+    return [], ocr
+
+
+def big_image(url):
+    return re.sub(r"/s-l\d+\.", "/s-l1600.", url)
+
+
+def photo_certs(urls):
+    coded, ocr = [], []
+    for u in urls[:4]:
+        if not re.match(r"https://[a-z0-9.-]+\.ebayimg\.com/", u):
+            continue
+        try:
+            c, o = read_photo(http(big_image(u), raw=True, tries=2))
+        except Exception as e:  # foto illeggibile: si passa alla successiva
+            print("  foto saltata:", type(e).__name__, str(e)[:80]); continue
+        coded += [x for x in c if x not in coded]
+        ocr += [x for x in o if x not in ocr]
+        if coded:
+            break
+    return coded, ocr
+
+
+def declared_cert(item):
+    for d in item.get("conditionDescriptors") or []:
+        if re.search(r"certif|27503|zertif", str(d.get("name", "")), re.I):
+            m = re.search(r"\d{7,9}", json.dumps(d.get("values", [])))
+            if m:
+                return m.group(0)
+
+
+def is_ten(cert):
+    return bool(re.search(r"(?<!\d)10(?!\d)", f"{cert.get('CardGrade')} {cert.get('GradeDescription') or ''}"))
+
+
+def verify(psa, name, coded, ocr, declared):
+    """Stato del seriale: verified | mismatch | missing | unreadable | unchecked"""
+    if len(coded) > 1:
+        return "mismatch", None, None, "Nelle foto compaiono più seriali diversi"
+    if coded and declared and coded[0] != declared:
+        return "mismatch", coded[0], None, f"Il seriale in foto non coincide con quello dichiarato ({declared})"
+    if coded:
+        cands = [(coded[0], True)]
+    elif declared and declared in ocr:
+        cands = [(declared, True)]
+    else:
+        cands = [(c, False) for c in ocr[:2]]
+    if not cands:
+        return "unreadable", declared, None, "Seriale non leggibile nelle foto"
+    for num, sure in cands:
+        st, c = psa.lookup(num)
+        if st == "unavailable":
+            return "unchecked", num, None, "PSA non raggiungibile o limite giornaliero esaurito"
+        if st == "ok":
+            if has_name(c.get("Subject"), name) and is_ten(c):
+                return "verified", num, c, None
+            if sure:
+                why = "voto diverso da 10" if not is_ten(c) else f"carta diversa: {c.get('Subject')}"
+                return "mismatch", num, c, "Su PSA risulta " + why
+        elif sure:
+            return "missing", num, None, "Il seriale non esiste su PSA"
+    return "unreadable", None, None, "Seriale non leggibile con certezza nelle foto"
+
+
+# ---------- ricerca ----------
+def summarise(it, market, rates):
+    def eur(m):
+        return round(float(m["value"]) / rates[m["currency"]], 2) if m and m.get("currency") in rates else None
+    ship = next((eur(o.get("shippingCost")) for o in it.get("shippingOptions") or [] if o.get("shippingCost")), None)
+    s = it.get("seller") or {}
+    return {"platform": "eBay", "market": market, "id": it["itemId"], "title": it["title"], "url": it["itemWebUrl"].split("?")[0],
+            "image": (it.get("image") or {}).get("imageUrl"), "price_eur": eur(it.get("price")), "ship_eur": ship,
+            "country": (it.get("itemLocation") or {}).get("country"), "seller": s.get("username"),
+            "feedback_pct": float(s.get("feedbackPercentage") or 0), "feedback_n": int(s.get("feedbackScore") or 0)}
+
+
+def acceptable(l, name, opt):
+    t = l["title"]
+    return bool(l["image"] and l["price_eur"] and PSA10.search(t) and not OTHER_GRADE.search(t)
+                and not EXCLUDE.search(t) and has_name(t, name)
+                and l["feedback_pct"] >= opt["min_pct"] and l["feedback_n"] >= opt["min_n"])
+
+
+def find_card(pi, name, title, cert=None):
+    nums = [norm_num(cert["CardNumber"])] if cert and cert.get("CardNumber") else title_numbers(title)
+    for n in nums[:2]:
+        c, sure = match_card(pi.search(f"{name} {n}"), title, cert)
+        if c:
+            return c, sure
+    return None, False
+
+
+def scan(pid, name, opt, manual, ebay, psa, pi, rates):
+    warnings, found, stats = [], {}, {}
+    if ebay:
+        for m in opt["markets"]:
+            try:
+                for it in ebay.search(name, m, opt["country"], opt["min_price"]):
+                    key = it.get("legacyItemId") or it["itemId"]
+                    if key not in found:
+                        found[key] = summarise(it, m, rates)
+            except ApiError as e:
+                warnings.append(f"{m}: ricerca non riuscita (HTTP {e.status})")
+    else:
+        warnings.append("Chiavi eBay mancanti: controllate solo le offerte aggiunte a mano")
+    good = [l for l in found.values() if acceptable(l, name, opt)]
+    stats.update(found=len(found), passed=len(good))
+
+    cand = []
+    for l in good:
+        try:
+            c, sure = find_card(pi, name, l["title"])
+        except ApiError as e:
+            warnings.append(f"PokeInvest: ricerca carta non riuscita (HTTP {e.status})"); break
+        if c and c.get("psa_10_usd"):
+            l["_card"], l["_sure"] = c, sure
+            l["_gain"] = c["psa_10_usd"] / rates["USD"] - l["price_eur"] - (l["ship_eur"] or 0)
+            cand.append(l)
+    stats["matched"] = len(cand)
+    cand.sort(key=lambda l: -l["_gain"])
+    top = [l for l in cand if l["_gain"] > 0][:opt["max_checks"]]
+    print(f"{name}: {stats}, da verificare {len(top)}")
+
+    for l in top:
+        try:
+            item = ebay.item(l["id"], l["market"], opt["country"])
+        except ApiError as e:
+            l.update(status="unchecked", note=f"Annuncio non leggibile (HTTP {e.status})", cert=None); continue
+        imgs = [x["imageUrl"] for x in [item.get("image") or {}, *(item.get("additionalImages") or [])] if x.get("imageUrl")]
+        coded, ocr = photo_certs(imgs)
+        l["status"], l["cert"], c, l["note"] = verify(psa, name, coded, ocr, declared_cert(item))
+        if c and l["status"] == "verified":
+            card, sure = find_card(pi, name, l["title"], c)
+            l["_card"], l["_sure"], l["_cert"] = card, sure, c
+
+    for x in manual:
+        l = {"platform": x.get("platform") or "Cardmarket", "title": "Offerta aggiunta a mano", "url": x["url"], "image": None,
+             "price_eur": float(x["price"]), "ship_eur": float(x.get("ship") or 0), "country": x.get("country") or None,
+             "seller": x.get("seller"), "feedback_pct": None, "feedback_n": None, "manual": True, "cert": str(x["cert"])}
+        st, c = psa.lookup(l["cert"])
+        if st == "ok" and has_name(c.get("Subject"), name) and is_ten(c):
+            l["status"], l["note"] = "verified", None
+            l["_card"], l["_sure"] = find_card(pi, name, "", c)
+            l["_cert"], l["title"] = c, f"{c['Year']} {c['Brand']} {c['Subject']} #{c['CardNumber']}"
+        elif st == "ok":
+            l["status"], l["note"] = "mismatch", f"Su PSA risulta {c.get('Subject')} – {c.get('CardGrade')}"
+        elif st == "missing":
+            l["status"], l["note"] = "missing", "Il seriale non esiste su PSA"
+        else:
+            l["status"], l["note"] = "unchecked", "PSA non raggiungibile o limite giornaliero esaurito"
+        top.append(l)
+
+    seen = {}
+    for l in top:
+        if l.get("cert") and l["status"] == "verified":
+            seen.setdefault(l["cert"], []).append(l)
+    for same in seen.values():
+        if len({(l["platform"], l["seller"]) for l in same}) > 1:
+            for l in same:
+                l["status"], l["note"] = "mismatch", "Lo stesso seriale è in vendita da venditori diversi"
+
+    cards = {}
+    for l in top:
+        c = l.pop("_card", None)
+        l["sure"], cert = bool(l.pop("_sure", False)), l.pop("_cert", None)
+        l.pop("_gain", None); l.pop("id", None)
+        cid = c["id"] if c else "cert-" + str(l.get("cert"))
+        if cid not in cards:
+            value = None
+            if c:
+                try:
+                    value = pi.value(cid)
+                except ApiError as e:
+                    warnings.append("PokeInvest: vendite non disponibili" + (" (serve la chiave o il limite è esaurito)" if e.status in (401, 403, 429) else ""))
+            if value and value["median_usd"]:
+                value["median_eur"], value["low_eur"], value["high_eur"] = (round(value.pop(k) / rates["USD"], 2)
+                                                                           for k in ("median_usd", "low_usd", "high_usd"))
+            else:
+                value = None
+            cards[cid] = {"id": cid, "name": c["name"] if c else l["title"], "set": c["set"] if c else "",
+                          "page": c["page_url"] if c else None, "value": value, "pop10": None, "listings": []}
+        if cert:
+            cards[cid]["pop10"] = cert.get("TotalPopulation")
+        cards[cid]["listings"].append(l)
+    if psa.exhausted:
+        warnings.append("Limite giornaliero PSA raggiunto o token non valido")
+    return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats,
+            "warnings": list(dict.fromkeys(warnings))}
+
+
+# ---------- salvataggio nel branch data ----------
+class Store:
+    def __init__(self, repo, token):
+        self.api, self.h = f"https://api.github.com/repos/{repo}", {"Authorization": "Bearer " + token,
+                                                                  "Accept": "application/vnd.github+json"}
+
+    def ensure_branch(self):
+        try:
+            http(self.api + "/git/ref/heads/data", self.h)
+        except ApiError as e:
+            if e.status != 404:
+                raise
+            sha = os.environ["GITHUB_SHA"]
+            try:
+                http(self.api + "/git/refs", self.h, json.dumps({"ref": "refs/heads/data", "sha": sha}).encode(), "POST")
+            except ApiError as e2:
+                if e2.status != 422:
+                    raise
+
+    def read(self, path):
+        try:
+            r = http(f"{self.api}/contents/{path}?ref=data", self.h)
+            return json.loads(base64.b64decode(r["content"])), r["sha"]
+        except ApiError as e:
+            if e.status == 404:
+                return None, None
+            raise
+
+    def write(self, path, make):
+        for i in range(6):
+            old, sha = self.read(path)
+            body = json.dumps(make(old), ensure_ascii=False, separators=(",", ":")).encode()
+            msg = {"message": f"update {path}", "branch": "data", "content": base64.b64encode(body).decode()}
+            try:
+                return http(f"{self.api}/contents/{path}", self.h, json.dumps({**msg, **({"sha": sha} if sha else {})}).encode(), "PUT")
+            except ApiError as e:
+                if e.status not in (409, 422) or i == 5:
+                    raise
+                time.sleep(1 + i)
+
+
+def options(raw):
+    o = json.loads(raw or "{}")
+    ok = {"EBAY_IT", "EBAY_DE", "EBAY_FR", "EBAY_ES", "EBAY_GB", "EBAY_US"}
+    return {"markets": [m for m in o.get("markets", []) if m in ok] or ["EBAY_IT", "EBAY_DE", "EBAY_US"],
+            "country": o.get("country") if re.fullmatch(r"[A-Z]{2}", o.get("country") or "") else "IT",
+            "min_price": max(1, int(o.get("min_price", 40))), "min_pct": float(o.get("min_pct", 99)),
+            "min_n": int(o.get("min_n", 100)), "max_checks": min(30, max(1, int(o.get("max_checks", 8))))}
+
+
+def main():
+    env = os.environ
+    req = env["REQUEST_ID"]
+    if not re.fullmatch(r"[a-z0-9-]{6,40}", req):
+        sys.exit("request_id non valido")
+    names = {p[0]: p[1] for p in json.load(open(os.path.join(HERE, "..", "pokemon.json"), encoding="utf8"))}
+    ids = [i for i in dict.fromkeys(int(x) for x in env["POKEMON"].split(",") if x.strip().isdigit()) if i in names]
+    opt, manual = options(env.get("OPTIONS")), json.loads(env.get("MANUAL") or "{}")
+    store = Store(env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"])
+    store.ensure_branch()
+    cache = store.read("certs.json")[0] or {}
+    psa, pi, rates, ebay, boot = Psa(env.get("PSA_TOKEN"), cache), PokeInvest(env.get("POKEINVEST_KEY")), ecb_rates(), None, None
+    if env.get("EBAY_CLIENT_ID") and env.get("EBAY_CLIENT_SECRET"):
+        try:
+            ebay = Ebay(env["EBAY_CLIENT_ID"], env["EBAY_CLIENT_SECRET"])
+        except ApiError as e:
+            boot = f"Accesso eBay rifiutato (HTTP {e.status}): controlla le chiavi"
+    failed = 0
+    for pid in ids:
+        try:
+            res = scan(pid, names[pid], opt, manual.get(str(pid), []), ebay, psa, pi, rates)
+        except Exception as e:
+            failed += 1
+            print(f"::error::{names[pid]}: {type(e).__name__}: {e}")
+            res = {"pokemon": pid, "name": names[pid], "error": "Ricerca interrotta da un errore, dettagli nel log di GitHub Actions"}
+        if boot:
+            res.setdefault("warnings", []).append(boot)
+        res.update(request_id=req, scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        store.write(f"results/{pid}.json", lambda _: res)
+        store.write("certs.json", lambda old: {**(old or {}), **psa.cache})
+    print("Richieste PSA usate:", psa.calls)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

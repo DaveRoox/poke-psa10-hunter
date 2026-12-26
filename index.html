@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://raw.githubusercontent.com https://*.ebayimg.com; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>PSA 10 Hunter</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b5f59'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='16' font-weight='700' text-anchor='middle' fill='white'%3E10%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>PSA&nbsp;10 Hunter</h1>
+    <button id="refresh-all" class="primary">Aggiorna tutto</button>
+    <button id="open-settings" aria-label="Impostazioni" title="Impostazioni">Impostazioni</button>
+  </div>
+  <div class="search">
+    <label for="q" class="sr">Cerca un Pokémon da aggiungere</label>
+    <input id="q" type="text" placeholder="Aggiungi un Pokémon: nome o numero" autocomplete="off" autocapitalize="off" spellcheck="false"
+      role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list">
+    <ul id="suggest" role="listbox" aria-label="Pokémon trovati" hidden></ul>
+  </div>
+</header>
+<main>
+  <div id="setup" class="notice" hidden>
+    <p><strong>Per avviare le ricerche serve la configurazione iniziale.</strong> Puoi già creare la lista dei Pokémon.</p>
+    <button id="setup-open" class="primary">Configura</button>
+  </div>
+  <div class="tools" id="tools" hidden>
+    <label><input type="checkbox" id="only-ok"> Solo seriali verificati</label>
+    <button id="toggle-all" class="link">Chiudi tutti</button>
+  </div>
+  <div id="targets"></div>
+  <p id="empty">La lista è vuota. Cerca un Pokémon qui sopra per iniziare.</p>
+</main>
+<footer>
+  <p><a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>. Il margine è una stima, non una garanzia di rivendita. Un seriale valido non esclude una custodia contraffatta: confronta sempre le foto con la pagina PSA.</p>
+</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form id="settings-form">
+    <h2 id="settings-title">Impostazioni</h2>
+    <details id="keys">
+      <summary>Configurazione iniziale</summary>
+      <ol>
+        <li>Crea le chiavi: <a target="_blank" rel="noopener" href="https://developer.ebay.com/my/keys">eBay (Production)</a>, <a target="_blank" rel="noopener" href="https://www.psacard.com/publicapi">PSA</a>, <a target="_blank" rel="noopener" href="https://www.pokeinvest.io/developers">PokeInvest</a>.</li>
+        <li>Salvale nei <a target="_blank" rel="noopener" id="secrets-link">secrets del repository</a> come <code>EBAY_CLIENT_ID</code>, <code>EBAY_CLIENT_SECRET</code>, <code>PSA_TOKEN</code>, <code>POKEINVEST_KEY</code>.</li>
+        <li>Crea un <a target="_blank" rel="noopener" href="https://github.com/settings/personal-access-tokens/new">token GitHub</a> limitato a questo solo repository, con permesso <b>Actions: Read and write</b>, e incollalo qui sotto.</li>
+      </ol>
+    </details>
+    <label>Token GitHub <input id="s-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <p class="hint">Resta in questo browser e viene inviato solo a GitHub.</p>
+    <fieldset>
+      <legend>Mercati eBay</legend>
+      <div class="checks" id="s-markets"></div>
+    </fieldset>
+    <div class="grid">
+      <label>Prezzo minimo <input id="s-min_price" type="number" min="1" step="1" required></label>
+      <label>Verifiche per Pokémon <input id="s-max_checks" type="number" min="1" max="30" required></label>
+      <label>Feedback positivi minimi, % <input id="s-min_pct" type="number" min="90" max="100" step="0.1" required></label>
+      <label>Feedback minimi, numero <input id="s-min_n" type="number" min="0" step="1" required></label>
+      <label>Commissioni di rivendita, % <input id="s-fee" type="number" min="0" max="50" step="0.5" required></label>
+      <label>Costi import extra UE, % <input id="s-import" type="number" min="0" max="50" step="0.5" required></label>
+    </div>
+    <p class="hint">Ogni verifica usa in genere una richiesta PSA. Il piano gratuito ne concede 100 al giorno.</p>
+    <div class="actions"><button type="button" data-close>Annulla</button><button class="primary">Salva</button></div>
+  </form>
+</dialog>
+
+<dialog id="manual" aria-labelledby="manual-title">
+  <form id="manual-form">
+    <h2 id="manual-title">Aggiungi un’offerta</h2>
+    <p class="hint">Per Cardmarket e altri siti senza accesso automatico. Il seriale è sull’etichetta PSA nella foto. Alla prossima ricerca viene controllato e confrontato con le vendite.</p>
+    <label>Link all’offerta <input id="m-url" type="url" required placeholder="https://www.cardmarket.com/…"></label>
+    <label>Seriale PSA <input id="m-cert" inputmode="numeric" pattern="\d{7,9}" required title="Da 7 a 9 cifre"></label>
+    <div class="grid">
+      <label>Prezzo, € <input id="m-price" type="number" min="1" step="0.01" required></label>
+      <label>Spedizione, € <input id="m-ship" type="number" min="0" step="0.01" value="0"></label>
+      <label>Venditore <input id="m-seller" required></label>
+    </div>
+    <label class="check"><input type="checkbox" id="m-trust" required> Ho controllato le recensioni del venditore</label>
+    <div class="actions"><button type="button" data-close>Annulla</button><button class="primary">Aggiungi offerta</button></div>
+  </form>
+</dialog>
+<script src="app.js" type="module"></script>
+</body>
+</html>

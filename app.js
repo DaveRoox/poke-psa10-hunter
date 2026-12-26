@@ -1,0 +1,284 @@
+const $ = (id) => document.getElementById(id);
+const EU = new Set('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE'.split(' '));
+const MARKETS = { EBAY_IT: 'Italia', EBAY_DE: 'Germania', EBAY_FR: 'Francia', EBAY_ES: 'Spagna', EBAY_GB: 'Regno Unito', EBAY_US: 'Stati Uniti' };
+const DEFAULTS = { markets: ['EBAY_IT', 'EBAY_DE', 'EBAY_US'], country: 'IT', min_price: 40, max_checks: 8, min_pct: 99, min_n: 100, fee: 13, import: 22 };
+const STATUS = { verified: 'Seriale verificato su PSA', mismatch: 'Attenzione', missing: 'Seriale inesistente', unreadable: 'Non verificabile', unchecked: 'Non ancora controllato' };
+const REPO = location.hostname.endsWith('.github.io')
+  ? { owner: location.hostname.split('.')[0], name: location.pathname.split('/')[1] }
+  : { owner: 'DaveRoox', name: 'poke-psa10-hunter' };
+const API = `https://api.github.com/repos/${REPO.owner}/${REPO.name}`;
+const KEY = 'psa10-hunter';
+
+// ---------- stato locale ----------
+const blank = () => ({ targets: [], results: {}, manual: {}, pending: {}, closed: [], openCards: [], onlyOk: true, settings: { ...DEFAULTS }, token: '' });
+let S = blank();
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+  S = { ...S, ...saved, settings: { ...DEFAULTS, ...saved.settings } };
+} catch { /* dati illeggibili: si riparte da zero */ }
+const save = () => {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Il browser non riesce a salvare i dati'); }
+};
+
+// ---------- utilità ----------
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k in n && k !== 'list') n[k] = v;
+    else n.setAttribute(k, v);
+  }
+  n.append(...kids.flat().filter((x) => x != null && x !== false));
+  return n;
+}
+const safeUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+const link = (text, url, props = {}) => el('a', { href: safeUrl(url) || '#', target: '_blank', rel: 'noopener noreferrer', ...props }, text);
+const eur = (v, sign) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', useGrouping: 'always', maximumFractionDigits: Math.abs(v) < 100 ? 2 : 0, signDisplay: sign ? 'exceptZero' : 'auto' }).format(v);
+const when = (d) => new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d));
+const day = (d) => new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' }).format(new Date(d));
+const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/♀/g, ' f').replace(/♂/g, ' m').replace(/[^a-z0-9]+/g, ' ').trim();
+const sprite = (id) => el('img', { src: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`, alt: '', loading: 'lazy' });
+let toastTimer;
+function toast(t) {
+  $('toast').textContent = t; $('toast').classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4500);
+}
+
+// ---------- autocompletamento ----------
+let DEX = [], hits = [], active = -1;
+const label = (id) => { const p = DEX.find((d) => d[0] === id); return p ? p[2] || p[1] : `#${id}`; };
+function search(q) {
+  const s = plain(q), num = /^\d+$/.test(s) ? Number(s) : null;
+  if (!s) return [];
+  const score = (p) => {
+    if (num === p[0]) return 0;
+    const names = p.slice(1).map(plain);
+    if (names.includes(s)) return 0;
+    if (names.some((n) => n.startsWith(s))) return 1;
+    if (names.some((n) => n.split(' ').some((w) => w.startsWith(s)))) return 2;
+    return names.some((n) => n.replace(/ /g, '').includes(s.replace(/ /g, ''))) ? 3 : 9;
+  };
+  return DEX.map((p) => [score(p), p]).filter((x) => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1][0] - b[1][0]).slice(0, 12).map((x) => x[1]);
+}
+function drawSuggest() {
+  const q = $('q').value;
+  hits = search(q); active = hits.length ? 0 : -1;
+  const show = Boolean(plain(q));
+  $('suggest').hidden = !show; $('q').setAttribute('aria-expanded', show);
+  $('suggest').replaceChildren(...(hits.length ? hits.map((p, i) => el('li', { id: `s${i}`, role: 'option', onmousedown: (e) => e.preventDefault(), onclick: () => addTarget(p[0]) },
+    sprite(p[0]), el('span', {}, p[2] ? `${p[2]} (${p[1]})` : p[1]),
+    el('small', {}, S.targets.includes(p[0]) ? 'in lista' : `#${String(p[0]).padStart(4, '0')}`)))
+    : [el('li', { className: 'none' }, 'Nessun Pokémon con questo nome')]));
+  mark();
+}
+function mark() {
+  [...$('suggest').children].forEach((n, i) => n.role === 'option' || n.getAttribute('role') === 'option' ? n.setAttribute('aria-selected', i === active) : 0);
+  if (active >= 0) { $('q').setAttribute('aria-activedescendant', `s${active}`); $(`s${active}`)?.scrollIntoView({ block: 'nearest' }); } else $('q').removeAttribute('aria-activedescendant');
+}
+const closeSuggest = () => { $('suggest').hidden = true; $('q').setAttribute('aria-expanded', 'false'); };
+$('q').addEventListener('input', drawSuggest);
+$('q').addEventListener('focus', () => $('q').value && drawSuggest());
+$('q').addEventListener('blur', () => setTimeout(closeSuggest, 120));
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') return closeSuggest();
+  if (!hits.length || $('suggest').hidden) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length; mark(); }
+  if (e.key === 'Enter') { e.preventDefault(); addTarget(hits[active][0]); }
+});
+
+async function addTarget(id) {
+  $('q').value = ''; closeSuggest();
+  if (S.targets.includes(id)) return toast(`${label(id)} è già nella lista`);
+  S.targets.unshift(id); S.closed = S.closed.filter((x) => x !== id); save(); render();
+  if (S.token) scan([id]);
+  else { const r = await fetchResult(id).catch(() => null); if (r && S.targets.includes(id)) { S.results[id] = r; save(); render(); } }
+}
+
+// ---------- GitHub ----------
+const gh = (path, opt = {}) => fetch(API + path, { cache: 'no-store', ...opt, headers: { Accept: 'application/vnd.github+json', ...(S.token ? { Authorization: `Bearer ${S.token}` } : {}), ...opt.headers } });
+async function fetchResult(id) {
+  const r = await gh(`/contents/results/${id}.json?ref=data`, { headers: { Accept: 'application/vnd.github.raw+json' } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+function explain(status) {
+  if (status === 401) return 'Token GitHub non valido o scaduto';
+  if (status === 403) return 'Il token non ha il permesso Actions: Read and write';
+  if (status === 404) return 'Il token non ha accesso a questo repository';
+  if (status === 422) return 'GitHub ha rifiutato la richiesta';
+  return `GitHub ha risposto con errore ${status}`;
+}
+async function scan(ids) {
+  ids = ids.filter((id) => !S.pending[id]);
+  if (!ids.length) return;
+  if (!S.token) { openSettings(true); return; }
+  const req = `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const { fee, import: imp, ...options } = S.settings;
+  const manual = Object.fromEntries(ids.filter((i) => S.manual[i]?.length).map((i) => [i, S.manual[i]]));
+  const started = Date.now();
+  ids.forEach((i) => { S.pending[i] = { req, started }; }); save(); render();
+  try {
+    const r = await gh('/actions/workflows/scan.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { request_id: req, pokemon: ids.join(','), options: JSON.stringify(options), manual: JSON.stringify(manual) } }) });
+    if (!r.ok) throw new Error(explain(r.status));
+    poll();
+  } catch (e) {
+    ids.forEach((i) => delete S.pending[i]); save(); render();
+    toast(e instanceof TypeError ? 'Connessione a GitHub non riuscita' : e.message);
+  }
+}
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  while (Object.keys(S.pending).length) {
+    await new Promise((r) => setTimeout(r, 8000));
+    const groups = {};
+    for (const [id, p] of Object.entries(S.pending)) (groups[p.req] ||= { ids: [], started: p.started }).ids.push(Number(id));
+    for (const [req, g] of Object.entries(groups)) {
+      try {
+        const q = await gh('/actions/workflows/scan.yml/runs?per_page=30');
+        if (q.status === 401 || q.status === 403) throw Object.assign(new Error(explain(q.status)), { stop: q.status === 401 });
+        const run = (await q.json()).workflow_runs?.find((x) => x.display_title === `scan ${req}`);
+        const ended = run?.status === 'completed';
+        for (const id of g.ids) {
+          const res = await fetchResult(id);
+          if (res?.request_id === req) finish(id, res);
+          else if (ended || (!run && Date.now() - g.started > 6e5)) finish(id, { ...(S.results[id] || {}), error: 'La ricerca non è riuscita', log: run?.html_url });
+        }
+      } catch (e) {
+        if (e.stop) { g.ids.forEach((i) => delete S.pending[i]); save(); render(); toast(e.message); }
+      }
+    }
+  }
+  polling = false;
+}
+function finish(id, res) {
+  delete S.pending[id];
+  if (S.targets.includes(id)) {
+    const old = S.results[id];
+    S.results[id] = res.error && old?.cards ? { ...old, error: res.error, log: res.log } : res;
+  }
+  save(); render();
+}
+
+// ---------- calcoli ----------
+const landed = (l) => (l.price_eur + (l.ship_eur || 0)) * (l.country && !EU.has(l.country) ? 1 + S.settings.import / 100 : 1);
+const net = (c, l) => (c.value ? c.value.median_eur * (1 - S.settings.fee / 100) - landed(l) : null);
+function view(res) {
+  return (res?.cards || []).map((c) => {
+    const ls = c.listings.filter((l) => !S.onlyOk || l.status === 'verified').map((l) => ({ ...l, net: net(c, l) })).sort((a, b) => (b.status === 'verified') - (a.status === 'verified') || (b.net ?? -1e9) - (a.net ?? -1e9));
+    const ok = ls.filter((l) => l.status === 'verified' && l.net != null);
+    return { ...c, ls, best: ok.length ? ok[0].net : null };
+  }).filter((c) => c.ls.length).sort((a, b) => (b.best ?? -1e9) - (a.best ?? -1e9));
+}
+
+// ---------- pagina ----------
+const toggle = (list, id, on) => { S[list] = S[list].filter((x) => x !== id); if (on) S[list].push(id); save(); };
+function listing(id, c, l) {
+  const extra = l.country && !EU.has(l.country);
+  const pct = c.value ? landed(l) / c.value.median_eur : 1;
+  return el('div', { className: 'listing' },
+    safeUrl(l.image) ? el('img', { src: safeUrl(l.image), alt: `Foto dell’annuncio di ${l.seller || 'venditore'}`, loading: 'lazy' }) : el('div', { className: 'noimg' }, 'Foto nel link'),
+    el('div', { className: 'top' }, link(`${l.platform}: ${l.seller || 'vedi offerta'}`, l.url), el('span', { className: 'price' }, eur(l.price_eur))),
+    el('div', {},
+      el('p', {}, l.manual ? 'Venditore controllato da te' : `${l.feedback_pct.toLocaleString('it-IT')}% positivi su ${l.feedback_n.toLocaleString('it-IT')} feedback`, l.country ? `, da ${l.country}` : ''),
+      el('p', {}, `Costo totale stimato ${eur(landed(l))}`, l.ship_eur == null ? ', spedizione da verificare' : '', extra ? ', import incluso' : '', l.net != null ? `. Margine ${eur(l.net, true)}` : ''),
+      el('p', { className: `st ${l.status}` }, STATUS[l.status] || l.status, l.note ? `: ${l.note}` : ''),
+      l.status === 'verified' && pct < 0.5 ? el('p', { className: 'st mismatch' }, 'Prezzo molto sotto il mercato: controlla con cura prima di comprare') : null,
+      l.cert ? el('p', {}, link(`Seriale ${l.cert} su PSA`, `https://www.psacard.com/cert/${encodeURIComponent(l.cert)}`)) : null));
+}
+function cardView(id, c) {
+  const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
+  const v = c.value, q = encodeURIComponent(`${name.replace(/\[.*?\]/g, '').trim()} ${num || ''}`.trim());
+  const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
+  return el('details', { className: 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
+    el('summary', {}, el('span', { className: 'chev' }),
+      el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}`].filter(Boolean).join(' · '))),
+      el('div', { className: 'gain' }, el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine'))),
+    el('dl', { className: 'facts' },
+      v ? fact('Valore PSA 10', eur(v.median_eur)) : fact('Valore PSA 10', 'nessuna vendita recente'),
+      v ? fact('Intervallo', `${eur(v.low_eur)} – ${eur(v.high_eur)}`) : null,
+      v ? fact('Vendite', `${v.n}, ${day(v.from)} – ${day(v.to)}`) : null,
+      c.pop10 != null ? fact('Popolazione PSA', c.pop10.toLocaleString('it-IT')) : null),
+    v && v.n < 5 ? el('p', { className: 'msg warn' }, 'Poche vendite: il valore è poco affidabile.') : null,
+    v && c.listings.some((l) => !l.sure) ? el('p', { className: 'msg warn' }, 'Abbinamento incerto: controlla set e variante.') : null,
+    c.ls.map((l) => listing(id, c, l)),
+    el('p', { className: 'msg' }, 'Cerca anche su ', link('Cardmarket', `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${q}`), ', ', link('Vinted', `https://www.vinted.it/catalog?search_text=${q}%20PSA%2010`),
+      c.page ? [' o apri lo ', link('storico vendite', c.page)] : null, '.'));
+}
+function targetView(id) {
+  const r = S.results[id], p = S.pending[id], cards = view(r), mine = S.manual[id] || [];
+  const hidden = (r?.cards || []).flatMap((c) => c.listings).filter((l) => l.status !== 'verified').length;
+  const sub = p ? 'Ricerca in corso, di solito qualche minuto' : r?.scanned_at ? `${cards.length} ${cards.length === 1 ? 'carta' : 'carte'} · ${when(r.scanned_at)}` : 'Mai cercato';
+  const best = cards[0]?.best;
+  return el('details', { className: 'target', open: !S.closed.includes(id), ontoggle: (e) => { if (e.target.classList.contains('target')) { toggle('closed', id, !e.target.open); drawToggle(); } } },
+    el('summary', {}, sprite(id), el('div', { className: 'who' }, el('h2', {}, label(id)), el('p', {}, sub)),
+      best > 0 ? el('div', { className: 'gain' }, el('b', { className: 'pos' }, eur(best, true)), el('small', {}, 'migliore')) : null, el('span', { className: 'chev' })),
+    el('div', { className: 'body' },
+      el('div', { className: 'row' },
+        el('button', { className: 'primary', disabled: Boolean(p), onclick: () => scan([id]) }, p ? 'Ricerca in corso…' : 'Aggiorna'),
+        el('button', { onclick: () => openManual(id) }, 'Aggiungi offerta'),
+        el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
+      r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
+      (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
+      mine.map((m, i) => el('p', { className: 'msg' }, 'Offerta tua: ', link(`${m.seller}, ${eur(m.price)}`, m.url), ' ', el('button', { className: 'link', onclick: () => { S.manual[id].splice(i, 1); save(); render(); } }, 'Togli'))),
+      cards.map((c) => cardView(id, c)),
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, r.stats ? `Nessuna offerta conveniente con seriale verificato. Annunci trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : 'Nessuna offerta trovata.') : null,
+      S.onlyOk && hidden ? el('p', { className: 'msg' }, `${hidden} ${hidden === 1 ? 'offerta nascosta' : 'offerte nascoste'} perché il seriale non è verificato.`) : null));
+}
+function drawToggle() { $('toggle-all').textContent = S.targets.every((i) => S.closed.includes(i)) ? 'Apri tutti' : 'Chiudi tutti'; }
+function render() {
+  $('targets').replaceChildren(...S.targets.map(targetView));
+  $('empty').hidden = $('tools').hidden = false;
+  $('empty').hidden = S.targets.length > 0; $('tools').hidden = !S.targets.length;
+  $('setup').hidden = Boolean(S.token); $('only-ok').checked = S.onlyOk;
+  $('refresh-all').disabled = !S.targets.length || S.targets.every((i) => S.pending[i]);
+  drawToggle();
+}
+function removeTarget(id) {
+  if (!confirm(`Rimuovere ${label(id)} e i suoi risultati?`)) return;
+  S.targets = S.targets.filter((x) => x !== id);
+  delete S.results[id]; delete S.manual[id]; delete S.pending[id]; save(); render();
+}
+
+// ---------- finestre ----------
+const NUMS = ['min_price', 'max_checks', 'min_pct', 'min_n', 'fee', 'import'];
+$('s-markets').append(...Object.entries(MARKETS).map(([k, v]) => el('label', {}, el('input', { type: 'checkbox', value: k }), v)));
+$('secrets-link').href = `https://github.com/${REPO.owner}/${REPO.name}/settings/secrets/actions`;
+function openSettings(setup) {
+  $('s-token').value = S.token;
+  document.querySelectorAll('#s-markets input').forEach((i) => { i.checked = S.settings.markets.includes(i.value); });
+  NUMS.forEach((k) => { $(`s-${k}`).value = S.settings[k]; });
+  $('keys').open = Boolean(setup) || !S.token;
+  $('settings').showModal();
+}
+$('settings-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const markets = [...document.querySelectorAll('#s-markets input:checked')].map((i) => i.value);
+  if (!markets.length) return toast('Scegli almeno un mercato eBay');
+  S.token = $('s-token').value.trim(); S.settings.markets = markets;
+  NUMS.forEach((k) => { S.settings[k] = Number($(`s-${k}`).value); });
+  save(); $('settings').close(); render(); toast('Impostazioni salvate');
+});
+let manualFor;
+function openManual(id) { manualFor = id; $('manual-form').reset(); $('manual-title').textContent = `Aggiungi un’offerta per ${label(id)}`; $('manual').showModal(); }
+$('manual-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const url = safeUrl($('m-url').value);
+  if (!url) return toast('Il link deve iniziare con https://');
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  (S.manual[manualFor] ||= []).push({ url, platform: host === 'cardmarket.com' ? 'Cardmarket' : host, cert: $('m-cert').value.trim(), price: Number($('m-price').value), ship: Number($('m-ship').value || 0), seller: $('m-seller').value.trim() });
+  save(); $('manual').close(); render(); toast('Offerta aggiunta. Premi Aggiorna per verificarla');
+});
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+$('open-settings').addEventListener('click', () => openSettings());
+$('setup-open').addEventListener('click', () => openSettings(true));
+$('refresh-all').addEventListener('click', () => scan([...S.targets]));
+$('only-ok').addEventListener('change', (e) => { S.onlyOk = e.target.checked; save(); render(); });
+$('toggle-all').addEventListener('click', () => { S.closed = S.targets.every((i) => S.closed.includes(i)) ? [] : [...S.targets]; save(); render(); });
+
+try { DEX = await (await fetch('pokemon.json')).json(); } catch { toast('Elenco Pokémon non caricato: ricarica la pagina'); }
+render();
+poll();

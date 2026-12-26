@@ -1,0 +1,109 @@
+import io, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scan"))
+import scan as S
+
+def card(i, name, num, set_, v): return {"id": i, "name": name, "number": num, "set": set_, "psa_10_usd": v, "type": "card", "page_url": "https://x/" + i}
+# Risposte reali di PokeInvest (dicembre 2026), ridotte ai campi usati
+ZARD = [card("base", "Charizard #4", "4", "Base Set", 34800), card("cel", "Charizard #4", "4", "Celebrations", 432),
+        card("b2", "Charizard #4", "4", "Base Set 2", 53200), card("cgr", "Charizard [Reverse Holo] #4", "4", "Crystal Guardians", 60100),
+        card("cg", "Charizard #4", "4", "Crystal Guardians", 26100), card("e40", "Charizard #40", "40", "Expedition", 3040),
+        card("sh", "Charizard [Shadowless] #4", "4", "Base Set", None), card("1st", "Charizard [1st Edition] #4", "4", "Base Set", 343098)]
+UMB = [card("evs", "Umbreon VMAX #215", "215", "Evolving Skies", 3329), card("tas", "Umbreon & Darkrai GX #215", "215", "Japanese Tag All Stars", 368)]
+def m(cards, t, c=None):
+    r, sure = S.match_card(cards, t, c); return (r and r["id"]), sure
+
+def test_names():
+    assert S.has_name("Mew ex 151 PSA 10", "Mew") and not S.has_name("Mewtwo PSA 10", "Mew")
+    assert not S.has_name("Porygon-Z PSA 10", "Porygon") and S.has_name("Porygon-Z PSA 10", "Porygon-Z")
+    assert S.has_name("Flabebe PSA 10", "Flabébé") and S.has_name("Farfetchd", "Farfetch’d")
+
+def test_numbers():
+    assert S.title_numbers("Umbreon VMAX 215/203 PSA 10")[0] == "215"
+    assert S.title_numbers("Pikachu #025 PSA 10") [0] == "25"
+    assert "GG44" in S.title_numbers("Mewtwo VSTAR GG44/GG70") and "SWSH262" in S.title_numbers("Charizard SWSH262 PSA 10")
+
+def test_match():
+    assert m(UMB, "Umbreon VMAX 215/203 Evolving Skies PSA 10") == ("evs", True)
+    assert m(UMB, "Umbreon Darkrai GX 215/173 Tag All Stars Japanese PSA 10") == ("tas", True)
+    assert m(ZARD, "1999 Pokemon Base Set Charizard 4/102 PSA 10")[0] == "base"
+    assert m(ZARD, "1999 Pokemon Base Set 1st Edition Charizard 4/102 PSA 10")[0] == "1st"
+    assert m(ZARD, "Charizard 4/130 Base Set 2 PSA 10")[0] == "b2"
+    assert m(ZARD, "Charizard Reverse Holo 4/100 Crystal Guardians PSA 10")[0] == "cgr"
+    assert m(ZARD, "Charizard 4/102 PSA 10") == (None, False)                       # set ignoto: niente valore
+    assert m(ZARD, "Charizard 4/102 Base Set Celebrations PSA 10") == ("cel", False)  # dubbio: il piu' basso
+    assert m(ZARD, "Charizard 4/102 Base Set German PSA 10") == (None, False)
+
+def test_match_cert_wins():
+    c = {"Year": "2021", "Brand": "POKEMON CELEBRATIONS CLASSIC COLLECTION", "Subject": "CHARIZARD-HOLO", "CardNumber": "4", "Variety": ""}
+    assert m(ZARD, "Charizard 4/102 Base Set PSA 10", c)[0] == "cel"
+    c = {"Year": "1999", "Brand": "POKEMON GAME", "Subject": "CHARIZARD-HOLO", "CardNumber": "4", "Variety": "SHADOWLESS"}
+    assert m(ZARD, "Charizard 4/102 PSA 10", c)[0] == "sh"
+
+def test_filter():
+    o = S.options("{}")
+    l = lambda t, **k: {"title": t, "image": "x", "price_eur": 100, "feedback_pct": 99.8, "feedback_n": 500, **k}
+    assert S.acceptable(l("Umbreon VMAX PSA 10 GEM MINT"), "Umbreon", o)
+    assert S.acceptable(l("Umbreon VMAX PSA GEM MT 10"), "Umbreon", o)
+    for t in ("Umbreon PSA 9", "Umbreon PSA 10 proxy", "Umbreon PSA 10?", "Umbreon CGC 10 not PSA 10", "Espeon PSA 10"):
+        assert not S.acceptable(l(t), "Umbreon", o), t
+    assert not S.acceptable(l("Umbreon PSA 10", feedback_n=3), "Umbreon", o)
+    assert not S.acceptable(l("Umbreon PSA 10", feedback_pct=95), "Umbreon", o)
+
+def slab(num, qr):
+    import qrcode
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.new("RGB", (900, 1500), "#8a8f94"); d = ImageDraw.Draw(im)
+    f = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 30)
+    d.rectangle((80, 60, 820, 290), fill="white", outline="#b01020", width=8)
+    d.text((110, 90), "2021 POKEMON EVOLVING SKIES", "black", f); d.text((110, 140), "UMBREON VMAX  #215", "black", f)
+    d.text((600, 140), "GEM MT 10", "black", f); d.text((590, 230), num, "black", f)
+    if qr: im.paste(qrcode.make(f"https://www.psacard.com/cert/{num}/", box_size=3, border=2).get_image().resize((110, 110)), (420, 172))
+    b = io.BytesIO(); im.save(b, "JPEG", quality=85); return b.getvalue()
+
+def test_photo():
+    assert S.read_photo(slab("65821932", True)) == (["65821932"], [])
+    assert "65821932" in S.read_photo(slab("65821932", False))[1]
+
+class FakePsa(S.Psa):
+    def __init__(self, db): self.db, self.exhausted, self.cache, self.calls = db, False, {}, 0
+    def lookup(self, n): return ("ok", self.db[n]) if n in self.db else ("missing", None)
+OK = {"Year": "2021", "Brand": "POKEMON SWORD & SHIELD EVOLVING SKIES", "Subject": "FA/UMBREON VMAX", "CardNumber": "215", "Variety": "ALTERNATE ART SECRET",
+      "CardGrade": "GEM MT 10", "GradeDescription": "", "TotalPopulation": 999}
+
+def test_verify():
+    p = FakePsa({"11111111": OK, "22222222": {**OK, "CardGrade": "MINT 9"}, "33333333": {**OK, "Subject": "PIKACHU"}})
+    v = lambda *a: S.verify(p, "Umbreon", *a)[0]
+    assert v(["11111111"], [], None) == "verified" and v([], ["99999999", "11111111"], None) == "verified"
+    assert v(["22222222"], [], None) == v(["33333333"], [], None) == "mismatch"
+    assert v(["44444444"], [], None) == "missing" and v([], ["44444444"], None) == "unreadable"
+    assert v(["11111111"], [], "22222222") == "mismatch" and v([], [], "11111111") == "unreadable"
+
+def test_scan_end_to_end(monkeypatch):
+    def it(i, seller, price, title="Umbreon VMAX 215/203 Evolving Skies PSA 10"):
+        return {"itemId": f"v1|{i}|0", "legacyItemId": str(i), "title": title, "itemWebUrl": f"https://www.ebay.it/itm/{i}?x=1",
+                "image": {"imageUrl": f"https://i.ebayimg.com/{i}/s-l225.jpg"}, "price": {"value": str(price), "currency": "USD"},
+                "shippingOptions": [{"shippingCost": {"value": "11", "currency": "USD"}}], "itemLocation": {"country": "US"},
+                "seller": {"username": seller, "feedbackPercentage": "99.9", "feedbackScore": 4000}}
+    class E:
+        def search(self, *a): return [it(1, "a", 1100), it(2, "b", 1650), it(3, "c", 9000), it(4, "d", 1200)]
+        def item(self, i, *a): return {"image": {"imageUrl": f"https://i.ebayimg.com/{i.split('|')[1]}/s-l225.jpg"}}
+    class P:
+        def search(self, q): return UMB
+        def value(self, i): return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
+    nums = {"1": "11111111", "2": "55555555", "4": "11111111"}
+    monkeypatch.setattr(S, "photo_certs", lambda u: ([nums[u[0].split("/")[3]]], []))
+    man = [{"url": "https://www.cardmarket.com/x", "price": 900, "seller": "z", "cert": "66666666"}]
+    psa = FakePsa({"11111111": OK, "66666666": OK})
+    r = S.scan(197, "Umbreon", {**S.options("{}"), "markets": ["EBAY_IT"]}, man, E(), psa, P(), {"EUR": 1, "USD": 1.1})
+    assert r["stats"] == {"found": 4, "passed": 4, "matched": 4} and len(r["cards"]) == 1
+    ls = {l["url"]: l["status"] for l in r["cards"][0]["listings"]}
+    assert ls == {"https://www.ebay.it/itm/1": "mismatch", "https://www.ebay.it/itm/4": "mismatch",  # stesso seriale, due venditori
+                  "https://www.ebay.it/itm/2": "missing", "https://www.cardmarket.com/x": "verified"}
+    assert r["cards"][0]["value"]["median_eur"] == 3000 and r["cards"][0]["listings"][0]["price_eur"] == 1000
+
+def test_sales_window(monkeypatch):
+    seen = []
+    monkeypatch.setattr(S, "http", lambda u, h=None: seen.append(u) or {"sales": [
+        {"price_usd": 10, "date": "2026-12-01"}, {"price_usd": 20, "date": "2026-11-01"}, {"price_usd": 999, "date": "2026-11-02", "outlier": True}]})
+    v = S.PokeInvest("k").value("pi_1")
+    assert "days=90" in seen[0] and "limit=100" in seen[0] and v["n"] == 2 and v["median_usd"] == 15

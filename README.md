@@ -1,0 +1,44 @@
+# PSA 10 Hunter
+
+Cerca carte Pokémon PSA 10 in vendita, controlla il seriale nella foto su PSA e confronta il prezzo con le vendite recenti.
+
+App: https://daveroox.github.io/poke-psa10-hunter/
+
+## Come funziona
+
+1. La pagina (GitHub Pages) avvia il workflow `scan.yml` su GitHub Actions.
+2. `scan/scan.py` cerca su eBay gli annunci PSA 10 a prezzo fisso, con foto e venditore affidabile.
+3. Abbina ogni annuncio a una carta e parte dalle offerte con il margine più alto.
+4. Legge il seriale dalle foto (QR, codice a barre, poi OCR) e lo cerca su PSA: deve esistere, essere un 10 e riguardare quel Pokémon. Lo stesso seriale venduto da più venditori viene segnalato.
+5. Calcola la mediana delle vendite PSA 10: ultime 100 o ultimi 90 giorni, il limite che arriva prima.
+6. Salva i risultati nel branch `data`. La pagina li copia nel browser.
+
+## Configurazione
+
+1. **Pages**: Settings → Pages → Deploy from a branch → `main`, cartella `/ (root)`.
+2. **Secrets**: Settings → Secrets and variables → Actions.
+
+   | Nome | Dove si ottiene |
+   |---|---|
+   | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | https://developer.ebay.com/my/keys (Production) |
+   | `PSA_TOKEN` | https://www.psacard.com/publicapi (100 richieste al giorno) |
+   | `POKEINVEST_KEY` | https://www.pokeinvest.io/developers (1.000 richieste al mese) |
+
+3. **Token GitHub** da incollare nelle impostazioni dell'app: fine-grained, solo questo repository, permesso *Actions: Read and write*.
+
+## Limiti
+
+- **Cardmarket** blocca gli accessi automatici e non accetta nuove richieste per la sua API. Le sue offerte si aggiungono a mano; il resto dei controlli è automatico.
+- **Stima PSA**: l'API pubblica di PSA non la fornisce. Il valore usato è la mediana delle vendite. La pagina PSA di ogni seriale è collegata.
+- Un seriale valido può essere copiato su una custodia falsa. Confronta le foto prima di comprare.
+- Il repository è pubblico, quindi lo sono anche i risultati nel branch `data` e le offerte aggiunte a mano.
+- Il token è salvato nel browser per `daveroox.github.io`, dominio condiviso con le altre pagine dello stesso account.
+
+## Test
+
+```
+pip install -r scan/requirements.txt pytest "qrcode[pil]"
+pytest tests
+```
+
+Prezzi: [Prices by PokeInvest](https://www.pokeinvest.io). Elenco Pokémon: PokeAPI. Progetto non affiliato a The Pokémon Company, PSA, eBay o Cardmarket.

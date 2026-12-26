@@ -1,0 +1,32 @@
+name: Ricerca PSA 10
+run-name: scan ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id: { description: Id richiesta, required: true, default: manuale }
+      pokemon: { description: "Numeri Pokédex separati da virgola", required: true }
+      options: { description: Opzioni JSON, required: false, default: "{}" }
+      manual: { description: Offerte aggiunte a mano JSON, required: false, default: "{}" }
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: scan/requirements.txt }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr
+      - run: pip install -q -r scan/requirements.txt
+      - run: python scan/scan.py
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          POKEMON: ${{ inputs.pokemon }}
+          OPTIONS: ${{ inputs.options }}
+          MANUAL: ${{ inputs.manual }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+          PSA_TOKEN: ${{ secrets.PSA_TOKEN }}
+          POKEINVEST_KEY: ${{ secrets.POKEINVEST_KEY }}
