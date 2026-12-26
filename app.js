@@ -251,7 +251,7 @@ function targetView(id) {
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
-      r?.ebay === false ? el('p', { className: 'msg' }, 'eBay non è collegato: per ora vedi al massimo un’offerta segnalata per carta, con venditore e foto da controllare.') : null,
+      r?.ebay === false ? el('p', { className: 'msg' }, 'eBay non è collegato, quindi quasi nessuna offerta viene trovata in automatico. Intanto puoi aggiungere a mano quelle che trovi.') : null,
       mine.map((m, i) => el('p', { className: 'msg' }, 'Offerta tua: ', link(`${m.seller}, ${eur(m.price)}`, m.url), ' ', el('button', { className: 'link', onclick: () => { S.manual[id].splice(i, 1); save(); render(); } }, 'Togli'))),
       cards.map((c) => cardView(id, c)),
       rest.length ? el('details', { className: 'card', open: S.openCards.includes(`${id}/rest`), ontoggle: (e) => { if (e.target === e.currentTarget) toggle('openCards', `${id}/rest`, e.target.open); } },
