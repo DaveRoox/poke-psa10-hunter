@@ -95,7 +95,7 @@ def test_scan_end_to_end(monkeypatch):
     man = [{"url": "https://www.cardmarket.com/x", "price": 900, "seller": "z", "cert": "66666666"}]
     psa = FakePsa({"11111111": OK, "66666666": OK})
     r = S.scan(197, "Umbreon", {**S.options("{}"), "markets": ["EBAY_IT"]}, man, E(), psa, P(), {"EUR": 1, "USD": 1.1})
-    assert r["stats"] == {"found": 4, "passed": 4, "matched": 4} and len(r["cards"]) == 1
+    assert r["stats"] == {"found": 4, "passed": 4, "matched": 4, "deals": 3} and len(r["cards"]) == 1
     ls = {l["url"]: l["status"] for l in r["cards"][0]["listings"]}
     assert ls == {"https://www.ebay.it/itm/1": "mismatch", "https://www.ebay.it/itm/4": "mismatch",  # stesso seriale, due venditori
                   "https://www.ebay.it/itm/2": "missing", "https://www.cardmarket.com/x": "verified"}
@@ -109,16 +109,22 @@ def test_sales_window(monkeypatch):
     assert "days=90" in seen[0] and "limit=100" in seen[0] and v["n"] == 2 and v["median_usd"] == 15
 
 def test_scan_without_ebay():
-    val = {"evs": 3300, "tas": 400}
+    asked = []
     class P:
-        def search(self, q): return UMB + [card("old", "Umbreon #86", "86", "Undaunted", 66000), card("x", "Espeon #1", "1", "Neo", 9)]
-        def value(self, i):
-            m = val.get(i)
-            return {"n": 3 if m else 0, "median_usd": m, "low_usd": m, "high_usd": m, "from": "2026-10-01", "to": "2026-12-20"}
-    man = [{"url": "https://www.cardmarket.com/x", "price": 900, "seller": "z", "cert": "66666666"}]
-    r = S.scan(197, "Umbreon", S.options("{}"), man, None, FakePsa({"66666666": OK}), P(), {"EUR": 1, "USD": 1.1})
-    assert not r["warnings"] and r["ebay"] is False
-    assert [(c["id"], len(c["listings"]), c["value"]["median_eur"]) for c in r["cards"]] == [("evs", 1, 3000), ("tas", 0, 363.64)]
+        def search(self, q): return UMB + [card("dear", "Umbreon #86", "86", "Undaunted", 66000), card("cheap", "Umbreon #1", "1", "Neo", 90), card("x", "Espeon #1", "1", "Neo", 900)]
+        def prices(self, i):
+            m = {"evs": 3300, "tas": 440, "dear": 66000}[i]
+            live = {"evs": ("PSA 10", 2200), "tas": ("PSA 10", 420), "dear": ("PSA 9", 9000)}[i]
+            return {"graded": [{"grader": "PSA", "grade": "10", "median_usd": m, "low_usd": m, "high_usd": m, "sales": 5, "window_days": 90}], "population": {"psa_10": 7},
+                    "best_live_listing": {"grade": live[0], "total_usd": live[1], "url": "https://www.ebay.com/itm/1", "pct_under_median": 1}}
+        def value(self, i): asked.append(i); return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
+    r = S.scan(197, "Umbreon", S.options("{}"), [], None, FakePsa({}), P(), {"EUR": 1, "USD": 1.1})
+    got = {c["id"]: [(l["platform"], l["price_eur"], l["tip"]) for l in c["listings"]] for c in r["cards"]}
+    assert got == {"dear": [], "evs": [("eBay", 2000, True)], "tas": []} and asked == ["evs"]  # sconto troppo piccolo o voto diverso: scartate
+
+def test_deal():
+    o = S.options("{}")
+    assert S.is_deal(800, 1000, o) and not S.is_deal(810, 1000, o) and not S.is_deal(50, 150, o)
 
 def test_psa_not_approved(monkeypatch):
     def deny(*a, **k): raise S.ApiError(403, '{"Message":"Access to this API is limited to approved customers."}')

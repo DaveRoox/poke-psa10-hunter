@@ -195,6 +195,9 @@ class PokeInvest:
     def __init__(self, key):
         self.h, self._s, self._v = ({"X-API-Key": key} if key else {}), {}, {}
 
+    def prices(self, cid):
+        return http(f"{self.BASE}prices/{cid}", self.h)
+
     def search(self, q):
         if q not in self._s:
             url = self.BASE + "search?" + urllib.parse.urlencode({"q": q, "limit": 25})
@@ -350,22 +353,44 @@ def in_eur(v, rates):
         k + "_eur": round(v[k + "_usd"] / rates["USD"], 2) for k in ("median", "low", "high")}
 
 
-def leads(pi, name, limit, rates, warnings):
-    """Senza eBay: le carte del Pokemon con il valore PSA 10 piu' alto e vendite negli ultimi 90 giorni."""
+def is_deal(cost, value, opt):
+    """Carta di valore e offerta sensibilmente sotto il valore di mercato."""
+    return bool(value and value >= opt["min_value"] and cost <= value * (1 - opt["min_discount"] / 100))
+
+
+def leads(pi, name, opt, rates, warnings):
+    """Senza eBay: carte PSA 10 di valore e, se c'e', la migliore offerta in vendita segnalata da PokeInvest."""
     pool, out = {}, []
     try:
         for q in (name, name + " japanese"):
             for c in pi.search(q):
-                if c.get("type") == "card" and c.get("psa_10_usd") and has_name(c["name"], name):
+                if (c.get("type") == "card" and has_name(c["name"], name)
+                        and (c.get("psa_10_usd") or 0) / rates["USD"] >= opt["min_value"]):
                     pool[c["id"]] = c
-        for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:limit + 4]:
-            v = in_eur(pi.value(c["id"]), rates)
-            if v:
-                out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "value": v,
-                            "pop10": None, "listings": [], "lead": True})
+        for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:15]:
+            p = pi.prices(c["id"])
+            g = next((g for g in p.get("graded") or [] if g.get("grader") == "PSA" and str(g.get("grade")).replace("PSA ", "") in ("10", "10.0")), None)
+            if not g or not g.get("median_usd"):
+                continue
+            v = {"n": g.get("sales"), "days": g.get("window_days"), "from": None, "to": None,
+                 "median_eur": round(g["median_usd"] / rates["USD"], 2), "low_eur": round((g.get("low_usd") or g["median_usd"]) / rates["USD"], 2),
+                 "high_eur": round((g.get("high_usd") or g["median_usd"]) / rates["USD"], 2)}
+            live, found = p.get("best_live_listing"), []
+            if live and live.get("total_usd") and re.fullmatch(r"(PSA )?10(\.0)?", str(live.get("grade"))):
+                cost = round(live["total_usd"] / rates["USD"], 2)
+                if is_deal(cost, v["median_eur"], opt):
+                    v = in_eur(pi.value(c["id"]), rates) or v
+                if is_deal(cost, v["median_eur"], opt):
+                    host = (urllib.parse.urlparse(live.get("url") or "").hostname or "").removeprefix("www.")
+                    found = [{"platform": "eBay" if host.startswith("ebay.") else host, "title": c["name"], "url": live["url"],
+                              "image": None, "price_eur": cost, "ship_eur": 0, "country": None, "seller": None, "feedback_pct": None,
+                              "feedback_n": None, "status": "unchecked", "note": None, "cert": None, "sure": True, "tip": True}]
+            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "value": v,
+                        "pop10": (p.get("population") or {}).get("psa_10"), "listings": found, "lead": True})
     except ApiError as e:
         warnings.append("PokeInvest: dati non disponibili" + (" (chiave non valida o limite esaurito)" if e.status in (401, 403, 429) else f" (HTTP {e.status})"))
-    return sorted(out, key=lambda c: -c["value"]["median_eur"])[:limit]
+    print(f"{name}: carte sopra soglia {len(pool)}, controllate {len(out)}, segnalazioni {sum(len(c['listings']) for c in out)}")
+    return out
 
 
 def scan(pid, name, opt, manual, ebay, psa, pi, rates):
@@ -394,7 +419,9 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
             cand.append(l)
     stats["matched"] = len(cand)
     cand.sort(key=lambda l: -l["_gain"])
-    top = [l for l in cand if l["_gain"] > 0][:opt["max_checks"]]
+    deals = [l for l in cand if is_deal(l["price_eur"] + (l["ship_eur"] or 0), l["_card"]["psa_10_usd"] / rates["USD"], opt)]
+    stats["deals"] = len(deals)
+    top = deals[:opt["max_checks"]]
     print(f"{name}: {stats}, da verificare {len(top)}")
 
     for l in top:
@@ -455,7 +482,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
             cards[cid]["pop10"] = cert.get("TotalPopulation")
         cards[cid]["listings"].append(l)
     if not ebay:
-        for c in leads(pi, name, opt["max_checks"], rates, warnings):
+        for c in leads(pi, name, opt, rates, warnings):
             cards.setdefault(c["id"], c)
     if psa.exhausted:
         warnings.append(psa.reason)
@@ -509,7 +536,8 @@ def options(raw):
     ok = {"EBAY_IT", "EBAY_DE", "EBAY_FR", "EBAY_ES", "EBAY_GB", "EBAY_US"}
     return {"markets": [m for m in o.get("markets", []) if m in ok] or ["EBAY_IT", "EBAY_DE", "EBAY_US"],
             "country": o.get("country") if re.fullmatch(r"[A-Z]{2}", o.get("country") or "") else "IT",
-            "min_price": max(1, int(o.get("min_price", 40))), "min_pct": float(o.get("min_pct", 99)),
+            "min_price": max(1, int(o.get("min_price", 40))), "min_value": max(1, float(o.get("min_value", 200))),
+            "min_discount": min(90, max(0, float(o.get("min_discount", 20)))), "min_pct": float(o.get("min_pct", 99)),
             "min_n": int(o.get("min_n", 100)), "max_checks": min(30, max(1, int(o.get("max_checks", 8))))}
 
 
