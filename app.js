@@ -121,11 +121,12 @@ async function scan(ids) {
   ids.forEach((i) => { S.pending[i] = { req, started }; }); save(); render();
   try {
     const r = await gh('/actions/workflows/scan.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { request_id: req, pokemon: ids.join(','), options: JSON.stringify(options), manual: JSON.stringify(manual) } }) });
-    if (!r.ok) throw new Error(explain(r.status));
+    if (!r.ok) throw Object.assign(new Error(explain(r.status)), { status: r.status });
     poll();
   } catch (e) {
     ids.forEach((i) => delete S.pending[i]); save(); render();
     toast(e instanceof TypeError ? 'Connessione a GitHub non riuscita' : e.message);
+    if (e.status === 401) { openSettings(true); tokenMsg('GitHub non riconosce il token salvato. Creane uno nuovo e incollalo qui.'); }
   }
 }
 let polling = false;
@@ -267,18 +268,37 @@ function removeTarget(id) {
 const NUMS = ['min_price', 'max_checks', 'min_pct', 'min_n', 'fee', 'import'];
 $('s-markets').append(...Object.entries(MARKETS).map(([k, v]) => el('label', {}, el('input', { type: 'checkbox', value: k }), v)));
 $('secrets-link').href = `https://github.com/${REPO.owner}/${REPO.name}/settings/secrets/actions`;
+const tokenMsg = (t) => { $('token-msg').textContent = t || ''; $('token-msg').hidden = !t; if (t) $('token-msg').scrollIntoView({ block: 'center' }); };
+// Dice perché un token non va, senza mai mostrarlo. null = valido.
+async function tokenProblem(t) {
+  if (!t) return null;
+  if (!/^(github_pat_|gh[pousr]_)/.test(t)) return 'Questo non è un token GitHub: deve iniziare con github_pat_. Le chiavi PSA e PokeInvest vanno invece nei secrets del repository.';
+  if (t.startsWith('github_pat_') && t.length < 90) return `Il token sembra incompleto: ha ${t.length} caratteri, di solito sono 93. Copialo con il pulsante accanto al token su GitHub.`;
+  try {
+    const r = await fetch(API, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${t}` } });
+    if (r.status === 401) return 'GitHub non riconosce questo token: è scaduto, è stato eliminato o è stato copiato male. Creane uno nuovo e incollalo qui.';
+    if (!r.ok) return explain(r.status);
+  } catch { return 'Connessione a GitHub non riuscita: riprova tra poco.'; }
+  return null;
+}
 function openSettings(setup) {
+  tokenMsg('');
   $('s-token').value = S.token;
   document.querySelectorAll('#s-markets input').forEach((i) => { i.checked = S.settings.markets.includes(i.value); });
   NUMS.forEach((k) => { $(`s-${k}`).value = S.settings[k]; });
   $('keys').open = Boolean(setup) || !S.token;
   $('settings').showModal();
 }
-$('settings-form').addEventListener('submit', (e) => {
+$('settings-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const markets = [...document.querySelectorAll('#s-markets input:checked')].map((i) => i.value);
   if (!markets.length) return toast('Scegli almeno un mercato eBay');
-  S.token = $('s-token').value.trim(); S.settings.markets = markets;
+  const token = $('s-token').value.replace(/^\s*bearer\s+/i, '').replace(/[\s"'\u200b-\u200d\ufeff]/g, '');
+  $('s-save').disabled = true; $('s-save').textContent = 'Controllo il token…';
+  const problem = await tokenProblem(token);
+  $('s-save').disabled = false; $('s-save').textContent = 'Salva';
+  if (problem) return tokenMsg(problem);
+  S.token = token; S.settings.markets = markets;
   NUMS.forEach((k) => { S.settings[k] = Number($(`s-${k}`).value); });
   save(); $('settings').close(); render(); toast('Impostazioni salvate');
 });

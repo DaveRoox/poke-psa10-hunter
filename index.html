@@ -52,7 +52,8 @@
         <li>Crea un <a target="_blank" rel="noopener" href="https://github.com/settings/personal-access-tokens/new">token GitHub</a> limitato a questo solo repository, con permesso <b>Actions: Read and write</b>, e incollalo qui sotto.</li>
       </ol>
     </details>
-    <label>Token GitHub <input id="s-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <label>Token GitHub <input id="s-token" class="secret" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_…"></label>
+    <p id="token-msg" class="msg bad" role="alert" hidden></p>
     <p class="hint">Resta in questo browser e viene inviato solo a GitHub.</p>
     <fieldset>
       <legend>Mercati eBay</legend>
@@ -67,7 +68,7 @@
       <label>Costi import extra UE, % <input id="s-import" type="number" min="0" max="50" step="0.5" required></label>
     </div>
     <p class="hint">Ogni verifica usa in genere una richiesta PSA. Il piano gratuito ne concede 100 al giorno.</p>
-    <div class="actions"><button type="button" data-close>Annulla</button><button class="primary">Salva</button></div>
+    <div class="actions"><button type="button" data-close>Annulla</button><button class="primary" id="s-save">Salva</button></div>
   </form>
 </dialog>
 
