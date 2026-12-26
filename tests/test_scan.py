@@ -107,3 +107,15 @@ def test_sales_window(monkeypatch):
         {"price_usd": 10, "date": "2026-12-01"}, {"price_usd": 20, "date": "2026-11-01"}, {"price_usd": 999, "date": "2026-11-02", "outlier": True}]})
     v = S.PokeInvest("k").value("pi_1")
     assert "days=90" in seen[0] and "limit=100" in seen[0] and v["n"] == 2 and v["median_usd"] == 15
+
+def test_scan_without_ebay():
+    val = {"evs": 3300, "tas": 400}
+    class P:
+        def search(self, q): return UMB + [card("old", "Umbreon #86", "86", "Undaunted", 66000), card("x", "Espeon #1", "1", "Neo", 9)]
+        def value(self, i):
+            m = val.get(i)
+            return {"n": 3 if m else 0, "median_usd": m, "low_usd": m, "high_usd": m, "from": "2026-10-01", "to": "2026-12-20"}
+    man = [{"url": "https://www.cardmarket.com/x", "price": 900, "seller": "z", "cert": "66666666"}]
+    r = S.scan(197, "Umbreon", S.options("{}"), man, None, FakePsa({"66666666": OK}), P(), {"EUR": 1, "USD": 1.1})
+    assert not r["warnings"] and r["ebay"] is False
+    assert [(c["id"], len(c["listings"]), c["value"]["median_eur"]) for c in r["cards"]] == [("evs", 1, 3000), ("tas", 0, 363.64)]

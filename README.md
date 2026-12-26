@@ -13,6 +13,8 @@ App: https://daveroox.github.io/poke-psa10-hunter/
 5. Calcola la mediana delle vendite PSA 10: ultime 100 o ultimi 90 giorni, il limite che arriva prima.
 6. Salva i risultati nel branch `data`. La pagina li copia nel browser.
 
+Senza chiavi eBay l'app mostra le carte PSA 10 di maggior valore tra quelle trovate su PokeInvest e verifica le offerte aggiunte a mano. Ogni ricerca usa fino a 12 richieste PokeInvest.
+
 ## Configurazione
 
 1. **Pages**: Settings → Pages → Deploy from a branch → `main`, cartella `/ (root)`.

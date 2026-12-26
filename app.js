@@ -171,7 +171,7 @@ function view(res) {
     const ls = c.listings.filter((l) => !S.onlyOk || l.status === 'verified').map((l) => ({ ...l, net: net(c, l) })).sort((a, b) => (b.status === 'verified') - (a.status === 'verified') || (b.net ?? -1e9) - (a.net ?? -1e9));
     const ok = ls.filter((l) => l.status === 'verified' && l.net != null);
     return { ...c, ls, best: ok.length ? ok[0].net : null };
-  }).filter((c) => c.ls.length).sort((a, b) => (b.best ?? -1e9) - (a.best ?? -1e9));
+  }).filter((c) => c.ls.length || c.lead).sort((a, b) => (b.best ?? -1e9) - (a.best ?? -1e9) || (b.value?.median_eur ?? 0) - (a.value?.median_eur ?? 0));
 }
 
 // ---------- pagina ----------
@@ -195,8 +195,8 @@ function cardView(id, c) {
   const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
   return el('details', { className: 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
     el('summary', {}, el('span', { className: 'chev' }),
-      el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}`].filter(Boolean).join(' · '))),
-      el('div', { className: 'gain' }, el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine'))),
+      el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, c.ls.length ? `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}` : 'nessuna offerta aggiunta'].filter(Boolean).join(' · '))),
+      el('div', { className: 'gain' }, c.lead && !c.ls.length ? [el('b', {}, eur(c.value.median_eur)), el('small', {}, 'valore')] : [el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine')])),
     el('dl', { className: 'facts' },
       v ? fact('Valore PSA 10', eur(v.median_eur)) : fact('Valore PSA 10', 'nessuna vendita recente'),
       v ? fact('Intervallo', `${eur(v.low_eur)} – ${eur(v.high_eur)}`) : null,
@@ -223,9 +223,10 @@ function targetView(id) {
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
+      r?.ebay === false ? el('p', { className: 'msg' }, 'eBay non è collegato. Queste sono le carte PSA 10 di maggior valore tra quelle trovate: cercale su Cardmarket e usa “Aggiungi offerta” per verificare seriale e margine.') : null,
       mine.map((m, i) => el('p', { className: 'msg' }, 'Offerta tua: ', link(`${m.seller}, ${eur(m.price)}`, m.url), ' ', el('button', { className: 'link', onclick: () => { S.manual[id].splice(i, 1); save(); render(); } }, 'Togli'))),
       cards.map((c) => cardView(id, c)),
-      r?.cards && !cards.length ? el('p', { className: 'msg' }, r.stats ? `Nessuna offerta conveniente con seriale verificato. Annunci trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : 'Nessuna offerta trovata.') : null,
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, r.ebay === false ? 'Nessuna carta con vendite PSA 10 recenti.' : r.stats ? `Nessuna offerta conveniente con seriale verificato. Annunci trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : 'Nessuna offerta trovata.') : null,
       S.onlyOk && hidden ? el('p', { className: 'msg' }, `${hidden} ${hidden === 1 ? 'offerta nascosta' : 'offerte nascoste'} perché il seriale non è verificato.`) : null));
 }
 function drawToggle() { $('toggle-all').textContent = S.targets.every((i) => S.closed.includes(i)) ? 'Apri tutti' : 'Chiudi tutti'; }

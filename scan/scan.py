@@ -340,6 +340,31 @@ def find_card(pi, name, title, cert=None):
     return None, False
 
 
+def in_eur(v, rates):
+    if not v or not v["median_usd"]:
+        return None
+    return {k: v[k] for k in ("n", "from", "to")} | {
+        k + "_eur": round(v[k + "_usd"] / rates["USD"], 2) for k in ("median", "low", "high")}
+
+
+def leads(pi, name, limit, rates, warnings):
+    """Senza eBay: le carte del Pokemon con il valore PSA 10 piu' alto e vendite negli ultimi 90 giorni."""
+    pool, out = {}, []
+    try:
+        for q in (name, name + " japanese"):
+            for c in pi.search(q):
+                if c.get("type") == "card" and c.get("psa_10_usd") and has_name(c["name"], name):
+                    pool[c["id"]] = c
+        for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:limit + 4]:
+            v = in_eur(pi.value(c["id"]), rates)
+            if v:
+                out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "value": v,
+                            "pop10": None, "listings": [], "lead": True})
+    except ApiError as e:
+        warnings.append("PokeInvest: dati non disponibili" + (" (chiave non valida o limite esaurito)" if e.status in (401, 403, 429) else f" (HTTP {e.status})"))
+    return sorted(out, key=lambda c: -c["value"]["median_eur"])[:limit]
+
+
 def scan(pid, name, opt, manual, ebay, psa, pi, rates):
     warnings, found, stats = [], {}, {}
     if ebay:
@@ -351,8 +376,6 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
                         found[key] = summarise(it, m, rates)
             except ApiError as e:
                 warnings.append(f"{m}: ricerca non riuscita (HTTP {e.status})")
-    else:
-        warnings.append("Chiavi eBay mancanti: controllate solo le offerte aggiunte a mano")
     good = [l for l in found.values() if acceptable(l, name, opt)]
     stats.update(found=len(found), passed=len(good))
 
@@ -422,19 +445,18 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
                     value = pi.value(cid)
                 except ApiError as e:
                     warnings.append("PokeInvest: vendite non disponibili" + (" (serve la chiave o il limite è esaurito)" if e.status in (401, 403, 429) else ""))
-            if value and value["median_usd"]:
-                value["median_eur"], value["low_eur"], value["high_eur"] = (round(value.pop(k) / rates["USD"], 2)
-                                                                           for k in ("median_usd", "low_usd", "high_usd"))
-            else:
-                value = None
+            value = in_eur(value, rates)
             cards[cid] = {"id": cid, "name": c["name"] if c else l["title"], "set": c["set"] if c else "",
                           "page": c["page_url"] if c else None, "value": value, "pop10": None, "listings": []}
         if cert:
             cards[cid]["pop10"] = cert.get("TotalPopulation")
         cards[cid]["listings"].append(l)
+    if not ebay:
+        for c in leads(pi, name, opt["max_checks"], rates, warnings):
+            cards.setdefault(c["id"], c)
     if psa.exhausted:
         warnings.append("Limite giornaliero PSA raggiunto o token non valido")
-    return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats,
+    return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats, "ebay": bool(ebay),
             "warnings": list(dict.fromkeys(warnings))}
 
 
