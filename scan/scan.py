@@ -224,6 +224,70 @@ class PokeInvest:
         return self._v[cid]
 
 
+class CardTrader:
+    """Marketplace con API ufficiale. L'abbinamento usa l'id TCGplayer, uguale in PokeInvest."""
+    BASE = "https://api.cardtrader.com/api/v2/"
+
+    def __init__(self, token, path):
+        self.h = {"Authorization": "Bearer " + token}
+        try:
+            self.index = json.load(open(path))
+        except (OSError, ValueError):
+            self.index = self.build()
+            json.dump(self.index, open(path, "w"))
+
+    def get(self, path):
+        time.sleep(.12)
+        return http(self.BASE + path, self.h)
+
+    def build(self):
+        rows = lambda r: r.get("array", []) if isinstance(r, dict) else r or []
+        game = next(g["id"] for g in rows(self.get("games")) if "pokemon" in norm(f"{g.get('name')} {g.get('display_name')}"))
+        out, sets = {}, [e for e in rows(self.get("expansions")) if e["game_id"] == game]
+        for e in sets:
+            try:
+                for b in rows(self.get(f"blueprints/export?expansion_id={e['id']}")):
+                    if b.get("tcg_player_id"):
+                        out.setdefault(str(b["tcg_player_id"]), []).append(b["id"])
+            except ApiError as err:
+                if err.status in (401, 403, 429):
+                    raise
+        print(f"CardTrader: indice di {len(out)} carte da {len(sets)} espansioni")
+        return out
+
+    def offers(self, card, tcg, rates):
+        out = []
+        for bp in self.index.get(str(tcg), [])[:3]:
+            for p in (self.get(f"marketplace/products?blueprint_id={bp}") or {}).get(str(bp), []):
+                l = ct_listing(p, bp, card, rates)
+                if l:
+                    out.append(l)
+        return out
+
+
+def ct_listing(p, bp, card, rates):
+    """Solo PSA 10 della stessa lingua e variante, da venditori professionali o ammessi a CardTrader Zero."""
+    text = f"{p.get('description') or ''} {p['graded'] if isinstance(p.get('graded'), str) else ''}"
+    if not p.get("graded") or not PSA10.search(text) or OTHER_GRADE.search(text) or EXCLUDE.search(text) or (p.get("bundle_size") or 1) > 1:
+        return None
+    props, name = p.get("properties_hash") or {}, card["name"].lower()
+    lang = next((str(v).lower() for k, v in props.items() if k.endswith("language")), None)
+    if lang not in (("jp", "ja") if "japan" in norm(card["set"]) else ("en",)):
+        return None
+    for key, tag in (("first_edition", "1st edition"), ("reverse", "reverse holo")):
+        if any(key in k and bool(v) != (tag in name) for k, v in props.items()):
+            return None
+    u, price = p.get("user") or {}, p.get("price") or {}
+    pro = str(u.get("user_type") or "").startswith("pro")
+    if not (pro or u.get("can_sell_via_hub")) or price.get("currency") not in rates:
+        return None
+    m = re.search(r"(?<!\d)\d{7,9}(?!\d)", text)
+    return {"platform": "CardTrader", "title": p.get("name_en") or card["name"], "url": f"https://www.cardtrader.com/it/cards/{bp}", "image": None,
+            "price_eur": round(price["cents"] / 100 / rates[price["currency"]], 2), "ship_eur": None, "country": u.get("country_code"),
+            "seller": u.get("username"), "feedback_pct": None, "feedback_n": None, "sure": True, "cert": m.group(0) if m else None,
+            "trust": " e ".join(["venditore professionale"] * pro + ["acquisto protetto CardTrader Zero"] * bool(u.get("can_sell_via_hub")))}
+
+
 def ecb_rates():
     x = ElementTree.fromstring(http("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", raw=True))
     return {"EUR": 1.0, **{e.get("currency"): float(e.get("rate")) for e in x.iter() if e.get("currency")}}
@@ -362,8 +426,25 @@ def is_deal(cost, value, opt):
     return bool(value and value >= opt["min_value"] and cost <= value * (1 - opt["min_discount"] / 100))
 
 
-def leads(pi, name, opt, rates, warnings):
-    """Senza eBay: carte PSA 10 di valore e, se c'e', la migliore offerta in vendita segnalata da PokeInvest."""
+def check_declared(psa, name, l):
+    """Seriale dichiarato ma non letto da una foto."""
+    l["status"], l["note"] = "unchecked", None
+    if not l.get("cert"):
+        l["note"] = "il seriale non è indicato, chiedilo al venditore"
+        return None
+    st, c = psa.lookup(l["cert"])
+    if st == "ok" and has_name(c.get("Subject"), name) and is_ten(c):
+        l["status"] = "verified"
+        return c
+    if st == "ok":
+        l["status"], l["note"] = "mismatch", f"Su PSA risulta {c.get('Subject')} – {c.get('CardGrade')}"
+    elif st == "missing":
+        l["status"], l["note"] = "missing", "Il seriale non esiste su PSA"
+    return None
+
+
+def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
+    """Carte PSA 10 di valore, con le offerte CardTrader e l'eventuale segnalazione di PokeInvest."""
     pool, out = {}, []
     try:
         for q in (name, name + " japanese"):
@@ -391,6 +472,18 @@ def leads(pi, name, opt, rates, warnings):
                     found = [{"platform": "eBay" if host.startswith("ebay.") else host, "title": c["name"], "url": live["url"],
                               "image": None, "price_eur": cost, "ship_eur": 0, "country": None, "seller": None, "feedback_pct": None,
                               "feedback_n": None, "status": "unchecked", "note": None, "cert": None, "sure": True, "tip": True}]
+            if ct:
+                try:
+                    offers = [o for o in ct.offers(c, p.get("tcgplayer_id"), rates) if is_deal(o["price_eur"], v["median_eur"], opt)]
+                    if offers and v.get("days"):
+                        v = in_eur(pi.value(c["id"]), rates) or v
+                    for o in offers:
+                        if is_deal(o["price_eur"], v["median_eur"], opt):
+                            check_declared(psa, name, o)
+                            found.append(o)
+                except ApiError as e:
+                    warnings.append("CardTrader: " + ("token non valido, controlla CARDTRADER_TOKEN" if e.status in (401, 403) else f"ricerca non riuscita (HTTP {e.status})"))
+                    ct = None
             out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "image": preview(p.get("tcgplayer_id")), "value": v,
                         "pop10": (p.get("population") or {}).get("psa_10"), "listings": found, "lead": True})
     except ApiError as e:
@@ -399,7 +492,7 @@ def leads(pi, name, opt, rates, warnings):
     return out
 
 
-def scan(pid, name, opt, manual, ebay, psa, pi, rates):
+def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
     warnings, found, stats = [], {}, {}
     if ebay:
         for m in opt["markets"]:
@@ -446,17 +539,10 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
         l = {"platform": x.get("platform") or "Cardmarket", "title": "Offerta aggiunta a mano", "url": x["url"], "image": None,
              "price_eur": float(x["price"]), "ship_eur": float(x.get("ship") or 0), "country": x.get("country") or None,
              "seller": x.get("seller"), "feedback_pct": None, "feedback_n": None, "manual": True, "cert": str(x["cert"])}
-        st, c = psa.lookup(l["cert"])
-        if st == "ok" and has_name(c.get("Subject"), name) and is_ten(c):
-            l["status"], l["note"] = "verified", None
+        c = check_declared(psa, name, l)
+        if c:
             l["_card"], l["_sure"] = find_card(pi, name, "", c)
             l["_cert"], l["title"] = c, f"{c['Year']} {c['Brand']} {c['Subject']} #{c['CardNumber']}"
-        elif st == "ok":
-            l["status"], l["note"] = "mismatch", f"Su PSA risulta {c.get('Subject')} – {c.get('CardGrade')}"
-        elif st == "missing":
-            l["status"], l["note"] = "missing", "Il seriale non esiste su PSA"
-        else:
-            l["status"], l["note"] = "unchecked", None
         top.append(l)
 
     seen = {}
@@ -488,12 +574,14 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates):
         if cert:
             cards[cid]["pop10"] = cert.get("TotalPopulation")
         cards[cid]["listings"].append(l)
-    if not ebay:
-        for c in leads(pi, name, opt, rates, warnings):
-            cards.setdefault(c["id"], c)
+    for c in leads(pi, name, opt, rates, warnings, ct, psa):
+        if c["id"] in cards:
+            cards[c["id"]]["listings"] += c["listings"]
+        else:
+            cards[c["id"]] = c
     if psa.exhausted:
         warnings.append(psa.reason)
-    return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats, "ebay": bool(ebay),
+    return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats, "sources": ["eBay"] * bool(ebay) + ["CardTrader"] * bool(ct),
             "warnings": list(dict.fromkeys(warnings))}
 
 
@@ -565,10 +653,16 @@ def main():
             ebay = Ebay(env["EBAY_CLIENT_ID"], env["EBAY_CLIENT_SECRET"])
         except ApiError as e:
             boot = f"Accesso eBay rifiutato (HTTP {e.status}): controlla le chiavi"
+    ct = None
+    if env.get("CARDTRADER_TOKEN"):
+        try:
+            ct = CardTrader(env["CARDTRADER_TOKEN"].strip(), "ct-index.json")
+        except (ApiError, StopIteration) as e:
+            boot = " · ".join(filter(None, [boot, f"CardTrader non raggiungibile ({e if isinstance(e, StopIteration) else 'HTTP ' + str(e.status)}): controlla CARDTRADER_TOKEN"]))
     failed = 0
     for pid in ids:
         try:
-            res = scan(pid, names[pid], opt, manual.get(str(pid), []), ebay, psa, pi, rates)
+            res = scan(pid, names[pid], opt, manual.get(str(pid), []), ebay, psa, pi, rates, ct)
         except Exception as e:
             failed += 1
             print(f"::error::{names[pid]}: {type(e).__name__}: {e}")

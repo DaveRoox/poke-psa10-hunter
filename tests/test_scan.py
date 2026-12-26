@@ -89,6 +89,8 @@ def test_scan_end_to_end(monkeypatch):
         def item(self, i, *a): return {"image": {"imageUrl": f"https://i.ebayimg.com/{i.split('|')[1]}/s-l225.jpg"}}
     class P:
         def search(self, q): return UMB
+        def prices(self, i): return {}
+        def prices(self, i): return {}
         def value(self, i): return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
     nums = {"1": "11111111", "2": "55555555", "4": "11111111"}
     monkeypatch.setattr(S, "photo_certs", lambda u: ([nums[u[0].split("/")[3]]], []))
@@ -131,3 +133,36 @@ def test_psa_not_approved(monkeypatch):
     monkeypatch.setattr(S, "http", deny)
     p = S.Psa("t", {})
     assert p.lookup("65821932") == ("unavailable", None) and p.exhausted and "approvato" in p.reason
+
+def ct(**k):
+    return {"graded": True, "description": "PSA 10 cert 65821932", "bundle_size": 1, "price": {"cents": 110000, "currency": "USD"},
+            "properties_hash": {"pokemon_language": "en", "first_edition": False}, "user": {"username": "shop", "country_code": "IT", "user_type": "professional", "can_sell_via_hub": True}, **k}
+
+def test_cardtrader_listing():
+    c, r = UMB[0], {"EUR": 1, "USD": 1.1}
+    l = S.ct_listing(ct(), 9, c, r)
+    assert (l["price_eur"], l["cert"], l["url"]) == (1000, "65821932", "https://www.cardtrader.com/it/cards/9") and "professionale" in l["trust"]
+    for bad in (ct(graded=False), ct(description="PSA 9"), ct(description="CGC 10"), ct(description="gradata"), ct(bundle_size=2),
+                ct(properties_hash={"pokemon_language": "it"}), ct(properties_hash={"pokemon_language": "en", "first_edition": True}),
+                ct(user={"username": "x", "user_type": "normal", "can_sell_via_hub": False})):
+        assert S.ct_listing(bad, 9, c, r) is None, bad
+    assert S.ct_listing(ct(), 9, UMB[1], r) is None and S.ct_listing(ct(properties_hash={"pokemon_language": "jp"}), 9, UMB[1], r)
+
+def test_scan_with_cardtrader(tmp_path, monkeypatch):
+    seen = []
+    def fake(url, h=None, **k):
+        seen.append(url)
+        if url.endswith("games"): return {"array": [{"id": 1, "name": "Magic"}, {"id": 5, "name": "Pokémon"}]}
+        if url.endswith("expansions"): return [{"id": 7, "game_id": 5}, {"id": 8, "game_id": 1}]
+        if "blueprints" in url: return [{"id": 9, "tcg_player_id": 246723}, {"id": 10, "tcg_player_id": None}]
+        return {"9": [ct(), ct(price={"cents": 320000, "currency": "USD"}), ct(description="PSA 10", price={"cents": 120000, "currency": "EUR"})]}
+    monkeypatch.setattr(S, "http", fake); monkeypatch.setattr(S.time, "sleep", lambda x: None)
+    class P:
+        def search(self, q): return UMB[:1]
+        def prices(self, i): return {"tcgplayer_id": 246723, "graded": [{"grader": "PSA", "grade": "10", "median_usd": 3300, "sales": 9, "window_days": 14}]}
+        def value(self, i): return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
+    f = str(tmp_path / "i.json"); t = S.CardTrader("t", f); n = len(seen); S.CardTrader("t", f)
+    assert len(seen) == n and t.index == {"246723": [9]} and not any("expansion_id=8" in u for u in seen)
+    r = S.scan(197, "Umbreon", S.options("{}"), [], None, FakePsa({"65821932": OK}), P(), {"EUR": 1, "USD": 1.1}, t)
+    assert r["sources"] == ["CardTrader"] and r["cards"][0]["value"]["n"] == 57
+    assert [(l["price_eur"], l["status"]) for l in r["cards"][0]["listings"]] == [(1000, "verified"), (1200, "unchecked")]

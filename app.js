@@ -205,7 +205,7 @@ function listing(id, c, l) {
     safeUrl(l.image) ? el('img', { src: safeUrl(l.image), alt: `Foto dell’annuncio di ${l.seller || 'venditore'}`, loading: 'lazy' }) : el('div', { className: 'noimg' }, 'Foto nel link'),
     el('div', { className: 'top' }, link(l.seller ? `${l.platform}: ${l.seller}` : `Offerta su ${l.platform}`, l.url), el('span', { className: 'price' }, eur(l.price_eur))),
     el('div', {},
-      el('p', {}, l.tip ? 'Venditore e foto da controllare nell’annuncio' : l.manual ? 'Venditore controllato da te' : `${l.feedback_pct.toLocaleString('it-IT')}% positivi su ${l.feedback_n.toLocaleString('it-IT')} feedback`, l.country ? `, da ${l.country}` : ''),
+      el('p', {}, l.trust ? `${l.trust[0].toUpperCase()}${l.trust.slice(1)}, controlla feedback e foto sul sito` : l.tip ? 'Venditore e foto da controllare nell’annuncio' : l.manual ? 'Venditore controllato da te' : `${l.feedback_pct.toLocaleString('it-IT')}% positivi su ${l.feedback_n.toLocaleString('it-IT')} feedback`, l.country ? `, da ${l.country}` : ''),
       el('p', {}, `Costo totale stimato ${eur(landed(l))}`, l.ship_eur == null ? ', spedizione da verificare' : '', extra ? ', import incluso' : '', l.net != null ? `. Margine ${eur(l.net, true)}` : ''),
       c.value ? el('p', {}, `${Math.abs(Math.round(discount(c, l) * 100))}% ${discount(c, l) >= 0 ? 'sotto' : 'sopra'} il valore di mercato`) : null,
       el('p', { className: `st ${l.status}` }, l.own?.checked || l.byMe ? 'Seriale confermato da te' : STATUS[l.status] || l.status, l.note ? `: ${l.note}` : ''),
@@ -236,6 +236,10 @@ function cardView(id, c) {
     el('p', { className: 'msg' }, 'Cerca anche su ', link('Cardmarket', `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${q}`), ', ', link('Vinted', `https://www.vinted.it/catalog?search_text=${q}%20PSA%2010`),
       c.page ? [' o apri lo ', link('storico vendite', c.page)] : null, '.'));
 }
+function sourceText(on) {
+  const off = ['CardTrader', 'eBay'].filter((x) => !on.includes(x));
+  return `${on.length ? `Cercato in automatico su ${on.join(' e ')}.` : 'Nessun sito di vendita collegato: le offerte non vengono ancora cercate.'}${off.length ? ` Da collegare: ${off.join(' e ')}.` : ''} Cardmarket non permette la ricerca automatica.`;
+}
 function targetView(id) {
   const r = S.results[id], p = S.pending[id], all = view(id), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length && c.value?.median_eur >= S.settings.min_value), mine = S.manual[id] || [];
   const hidden = merged(id).flatMap((c) => c.listings).filter((l) => !l.manual && ['mismatch', 'missing'].includes(l.status)).length;
@@ -251,13 +255,13 @@ function targetView(id) {
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
-      r?.ebay === false ? el('p', { className: 'msg' }, 'eBay non è collegato, quindi quasi nessuna offerta viene trovata in automatico. Intanto puoi aggiungere a mano quelle che trovi.') : null,
+      r?.scanned_at ? el('p', { className: 'msg' }, sourceText(r.sources || [])) : null,
       mine.map((m, i) => el('p', { className: 'msg' }, 'Offerta tua: ', link(`${m.seller}, ${eur(m.price)}`, m.url), ' ', el('button', { className: 'link', onclick: () => { S.manual[id].splice(i, 1); save(); render(); } }, 'Togli'))),
       cards.map((c) => cardView(id, c)),
       rest.length ? el('details', { className: 'card', open: S.openCards.includes(`${id}/rest`), ontoggle: (e) => { if (e.target === e.currentTarget) toggle('openCards', `${id}/rest`, e.target.open); } },
         el('summary', {}, el('span', { className: 'chev' }), el('div', { className: 'who' }, el('h3', {}, 'Carte di valore senza occasioni'), el('p', {}, `${rest.length}, da cercare a mano`))),
         rest.map((c) => cardView(id, c))) : null,
-      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna offerta almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.ebay ? ` Annunci trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}`) : null,
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna offerta almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}`) : null,
       hidden ? el('p', { className: 'msg' }, `${hidden} ${hidden === 1 ? 'offerta scartata' : 'offerte scartate'} perché il seriale non torna.`) : null));
 }
 function drawToggle() { $('toggle-all').textContent = S.targets.every((i) => S.closed.includes(i)) ? 'Apri tutti' : 'Chiudi tutti'; }

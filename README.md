@@ -15,7 +15,7 @@ App: https://daveroox.github.io/poke-psa10-hunter/
 
 Una carta è un'occasione se il valore PSA 10 supera la soglia (200 €) e un'offerta costa almeno il 20% in meno, spese incluse. Le soglie si cambiano nelle impostazioni.
 
-Senza chiavi eBay l'app usa la migliore offerta in vendita segnalata da PokeInvest, se c'è: venditore e foto vanno controllati a mano. Ogni ricerca usa almeno 15 richieste PokeInvest per Pokémon.
+Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente. CardTrader non fornisce feedback né foto: l'app accetta solo venditori professionali o ammessi a CardTrader Zero e PSA 10 dichiarati nella descrizione. I suoi dati si aggiornano circa una volta al giorno. Ogni ricerca usa almeno 15 richieste PokeInvest per Pokémon.
 
 ## Configurazione
 
@@ -25,6 +25,7 @@ Senza chiavi eBay l'app usa la migliore offerta in vendita segnalata da PokeInve
    | Nome | Dove si ottiene |
    |---|---|
    | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | https://developer.ebay.com/my/keys (Production) |
+   | `CARDTRADER_TOKEN` | Impostazioni del profilo CardTrader (https://www.cardtrader.com/docs/api/full/reference) |
    | `PSA_TOKEN` | https://www.psacard.com/publicapi (100 richieste al giorno). PSA deve approvare l'account: finché risponde "limited to approved customers" i seriali si confermano a mano |
    | `POKEINVEST_KEY` | https://www.pokeinvest.io/developers (1.000 richieste al mese) |
 

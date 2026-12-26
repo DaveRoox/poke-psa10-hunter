@@ -19,6 +19,10 @@ jobs:
         with: { python-version: "3.12", cache: pip, cache-dependency-path: scan/requirements.txt }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr
       - run: pip install -q -r scan/requirements.txt
+      - id: month
+        run: echo "m=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with: { path: ct-index.json, key: "ct-${{ steps.month.outputs.m }}" }
       - run: python scan/scan.py
         env:
           REQUEST_ID: ${{ inputs.request_id }}
@@ -29,4 +33,5 @@ jobs:
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
           PSA_TOKEN: ${{ secrets.PSA_TOKEN }}
+          CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
           POKEINVEST_KEY: ${{ secrets.POKEINVEST_KEY }}
