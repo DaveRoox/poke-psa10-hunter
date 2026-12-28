@@ -116,7 +116,7 @@ async function scan(ids) {
   if (!S.token) { openSettings(true); return; }
   const req = `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const { fee, import: imp, ...options } = S.settings;
-  const manual = Object.fromEntries(ids.filter((i) => S.manual[i]?.length).map((i) => [i, S.manual[i].map(({ card, checked, ...m }) => m)]));
+  const manual = Object.fromEntries(ids.filter((i) => S.manual[i]?.length).map((i) => [i, S.manual[i].filter((m) => m.card).map(({ card: c, checked, ...m }) => ({ ...m, card: { id: c.id, name: c.name, set: c.set, page: c.page } }))]));
   const started = Date.now();
   ids.forEach((i) => { S.pending[i] = { req, started }; }); save(); render();
   try {
@@ -319,8 +319,9 @@ $('settings-form').addEventListener('submit', async (e) => {
 });
 let manualFor;
 function openManual(id, card) {
+  if (!merged(id).some((c) => c.value)) return toast('Premi prima Aggiorna, così puoi scegliere la carta');
   manualFor = id; $('manual-form').reset();
-  $('m-card').replaceChildren(el('option', { value: '' }, 'Riconosci dal seriale (serve l’API PSA)'), ...merged(id).filter((c) => c.value).map((c) => el('option', { value: c.id }, `${c.name}, ${c.set}`)));
+  $('m-card').replaceChildren(el('option', { value: '' }, 'Scegli la carta'), ...merged(id).filter((c) => c.value).map((c) => el('option', { value: c.id }, `${c.name}, ${c.set}`)));
   $('m-card').value = card || '';
   $('manual-title').textContent = `Aggiungi un’offerta per ${label(id)}`; $('manual').showModal();
 }

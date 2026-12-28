@@ -94,13 +94,19 @@ def test_scan_end_to_end(monkeypatch):
         def value(self, i): return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
     nums = {"1": "11111111", "2": "55555555", "4": "11111111"}
     monkeypatch.setattr(S, "photo_certs", lambda u: ([nums[u[0].split("/")[3]]], []))
-    man = [{"url": "https://www.cardmarket.com/x", "price": 900, "seller": "z", "cert": "66666666"}]
-    psa = FakePsa({"11111111": OK, "66666666": OK})
+    k = {"id": "pi_12081", "name": "Umbreon VMAX #215", "set": "Evolving Skies", "page": None}
+    monkeypatch.setitem(UMB[0], "id", "pi_12081")
+    man = [{"url": "https://www.cardmarket.com/x", "price": 900, "seller": "z", "cert": "66666666", "card": k},
+           {"url": "https://www.cardmarket.com/y", "price": 900, "seller": "z", "cert": "77777777", "card": k},
+           {"url": "https://www.cardmarket.com/z", "price": 900, "seller": "z", "cert": "66666666"}]
+    psa = FakePsa({"11111111": OK, "66666666": OK, "77777777": {**OK, "CardNumber": "95"}})
     r = S.scan(197, "Umbreon", {**S.options("{}"), "markets": ["EBAY_IT"]}, man, E(), psa, P(), {"EUR": 1, "USD": 1.1})
     assert r["stats"] == {"found": 4, "passed": 4, "matched": 4, "deals": 3} and len(r["cards"]) == 1
     ls = {l["url"]: l["status"] for l in r["cards"][0]["listings"]}
     assert ls == {"https://www.ebay.it/itm/1": "mismatch", "https://www.ebay.it/itm/4": "mismatch",  # stesso seriale, due venditori
-                  "https://www.ebay.it/itm/2": "missing", "https://www.cardmarket.com/x": "verified"}
+                  "https://www.ebay.it/itm/2": "missing", "https://www.cardmarket.com/x": "verified",
+                  "https://www.cardmarket.com/y": "mismatch"}  # seriale di un'altra carta; senza carta scelta: ignorata
+    assert "ALTERNATE ART" not in str(r) and "FA/UMBREON" not in str(r)  # nessun dato PSA nei risultati
     assert r["cards"][0]["value"]["median_eur"] == 3000 and r["cards"][0]["listings"][0]["price_eur"] == 1000
 
 def test_sales_window(monkeypatch):

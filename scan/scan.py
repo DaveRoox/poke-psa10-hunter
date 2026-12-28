@@ -158,7 +158,8 @@ class Ebay:
 
 
 class Psa:
-    """Cache dei certificati: il piano gratuito PSA concede 100 richieste al giorno."""
+    """Controlla solo la validita' dei seriali. I dati PSA restano in memoria per la durata della ricerca:
+    non vengono salvati, pubblicati o usati per stimare il valore. Si conserva solo l'esito."""
     def __init__(self, token, cache):
         self.token, self.cache, self.exhausted, self.calls, self.reason = token, cache, False, 0, None
 
@@ -183,7 +184,7 @@ class Psa:
         c = (r or {}).get("PSACert")
         if c and c.get("CertNumber"):
             self.cache[cert] = {k: c.get(k) for k in ("CertNumber", "Year", "Brand", "CardNumber", "Subject", "Variety",
-                                                      "CardGrade", "GradeDescription", "TotalPopulation", "ItemStatus")}
+                                                      "CardGrade", "GradeDescription")}
             return "ok", self.cache[cert]
         msg = norm((r or {}).get("ServerMessage"))
         return ("missing" if "no data" in msg or "invalid cert" in msg else "unavailable"), None
@@ -375,8 +376,7 @@ def verify(psa, name, coded, ocr, declared):
             if has_name(c.get("Subject"), name) and is_ten(c):
                 return "verified", num, c, None
             if sure:
-                why = "voto diverso da 10" if not is_ten(c) else f"carta diversa: {c.get('Subject')}"
-                return "mismatch", num, c, "Su PSA risulta " + why
+                return "mismatch", num, None, "Il seriale non corrisponde a carta e voto dell'annuncio"
         elif sure:
             return "missing", num, None, "Il seriale non esiste su PSA"
     return "unreadable", None, None, "Seriale non leggibile con certezza nelle foto"
@@ -437,10 +437,16 @@ def check_declared(psa, name, l):
         l["status"] = "verified"
         return c
     if st == "ok":
-        l["status"], l["note"] = "mismatch", f"Su PSA risulta {c.get('Subject')} – {c.get('CardGrade')}"
+        l["status"], l["note"] = "mismatch", "Il seriale non corrisponde a carta e voto dell'annuncio"
     elif st == "missing":
         l["status"], l["note"] = "missing", "Il seriale non esiste su PSA"
     return None
+
+
+def same_card(l, card, cert):
+    """Il certificato deve riguardare proprio la carta dell'annuncio."""
+    if not match_card([card], f"{l['title']} {card['name']} {card['set']}", cert)[0]:
+        l["status"], l["note"] = "mismatch", "Il seriale non corrisponde a carta e voto dell'annuncio"
 
 
 def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
@@ -479,7 +485,9 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                         v = in_eur(pi.value(c["id"]), rates) or v
                     for o in offers:
                         if is_deal(o["price_eur"], v["median_eur"], opt):
-                            check_declared(psa, name, o)
+                            k = check_declared(psa, name, o)
+                            if k:
+                                same_card(o, c, k)
                             found.append(o)
                 except ApiError as e:
                     warnings.append("CardTrader: " + ("token non valido, controlla CARDTRADER_TOKEN" if e.status in (401, 403) else f"ricerca non riuscita (HTTP {e.status})"))
@@ -532,17 +540,21 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
         coded, ocr = photo_certs(imgs)
         l["status"], l["cert"], c, l["note"] = verify(psa, name, coded, ocr, declared_cert(item))
         if c and l["status"] == "verified":
-            card, sure = find_card(pi, name, l["title"], c)
-            l["_card"], l["_sure"], l["_cert"] = card, sure, c
+            same_card(l, l["_card"], c)
 
     for x in manual:
         l = {"platform": x.get("platform") or "Cardmarket", "title": "Offerta aggiunta a mano", "url": x["url"], "image": None,
              "price_eur": float(x["price"]), "ship_eur": float(x.get("ship") or 0), "country": x.get("country") or None,
              "seller": x.get("seller"), "feedback_pct": None, "feedback_n": None, "manual": True, "cert": str(x["cert"])}
+        k = x.get("card") or {}
+        if not all(isinstance(k.get(f), str) for f in ("id", "name", "set")) or not re.fullmatch(r"pi_\d+", k["id"]):
+            continue  # senza carta scelta non c'e' nulla da confrontare
+        l["_card"] = {"id": k["id"], "name": k["name"], "set": k["set"], "page_url": k.get("page"), "type": "card",
+                      "number": k["name"].rsplit("#", 1)[-1]}
+        l["_sure"], l["title"] = True, f"{k['name']} {k['set']}"
         c = check_declared(psa, name, l)
         if c:
-            l["_card"], l["_sure"] = find_card(pi, name, "", c)
-            l["_cert"], l["title"] = c, f"{c['Year']} {c['Brand']} {c['Subject']} #{c['CardNumber']}"
+            same_card(l, l["_card"], c)
         top.append(l)
 
     seen = {}
@@ -557,7 +569,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
     cards = {}
     for l in top:
         c = l.pop("_card", None)
-        l["sure"], cert = bool(l.pop("_sure", False)), l.pop("_cert", None)
+        l["sure"] = bool(l.pop("_sure", False))
         l.pop("_gain", None); l.pop("id", None)
         cid = c["id"] if c else "cert-" + str(l.get("cert"))
         if cid not in cards:
@@ -571,12 +583,12 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
             value = in_eur(value, rates)
             cards[cid] = {"id": cid, "name": c["name"] if c else l["title"], "set": c["set"] if c else "",
                           "page": c["page_url"] if c else None, "image": image, "value": value, "pop10": None, "listings": []}
-        if cert:
-            cards[cid]["pop10"] = cert.get("TotalPopulation")
         cards[cid]["listings"].append(l)
     for c in leads(pi, name, opt, rates, warnings, ct, psa):
         if c["id"] in cards:
-            cards[c["id"]]["listings"] += c["listings"]
+            old = cards[c["id"]]
+            old["listings"] += c["listings"]
+            old["value"], old["pop10"] = old["value"] or c["value"], c["pop10"]
         else:
             cards[c["id"]] = c
     if psa.exhausted:
@@ -646,8 +658,7 @@ def main():
     opt, manual = options(env.get("OPTIONS")), json.loads(env.get("MANUAL") or "{}")
     store = Store(env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"])
     store.ensure_branch()
-    cache = store.read("certs.json")[0] or {}
-    psa, pi, rates, ebay, boot = Psa(env.get("PSA_TOKEN"), cache), PokeInvest(env.get("POKEINVEST_KEY")), ecb_rates(), None, None
+    psa, pi, rates, ebay, boot = Psa(env.get("PSA_TOKEN"), {}), PokeInvest(env.get("POKEINVEST_KEY")), ecb_rates(), None, None
     if env.get("EBAY_CLIENT_ID") and env.get("EBAY_CLIENT_SECRET"):
         try:
             ebay = Ebay(env["EBAY_CLIENT_ID"], env["EBAY_CLIENT_SECRET"])
@@ -671,7 +682,6 @@ def main():
             res.setdefault("warnings", []).append(boot)
         res.update(request_id=req, scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         store.write(f"results/{pid}.json", lambda _: res)
-        store.write("certs.json", lambda old: {**(old or {}), **psa.cache})
     print("Richieste PSA usate:", psa.calls)
     if failed:
         sys.exit(1)

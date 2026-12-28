@@ -26,7 +26,7 @@ Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente
    |---|---|
    | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | https://developer.ebay.com/my/keys (Production) |
    | `CARDTRADER_TOKEN` | Impostazioni del profilo CardTrader (https://www.cardtrader.com/docs/api/full/reference) |
-   | `PSA_TOKEN` | https://www.psacard.com/publicapi (100 richieste al giorno). PSA deve approvare l'account: finché risponde "limited to approved customers" i seriali si confermano a mano |
+   | `PSA_TOKEN` | https://www.psacard.com/publicapi (API dismessa: si passa a https://developer.collectors.com, 25 richieste al giorno). Nel frattempo i seriali si confermano a mano |
    | `POKEINVEST_KEY` | https://www.pokeinvest.io/developers (1.000 richieste al mese) |
 
 3. **Token GitHub** da incollare nelle impostazioni dell'app: fine-grained, solo questo repository, permesso *Actions: Read and write*.
@@ -37,6 +37,7 @@ Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente
 - **Stima PSA**: l'API pubblica di PSA non la fornisce. Il valore usato è la mediana delle vendite. La pagina PSA di ogni seriale è collegata.
 - Un seriale valido può essere copiato su una custodia falsa. Confronta le foto prima di comprare.
 - Il repository è pubblico, quindi lo sono anche i risultati nel branch `data` e le offerte aggiunte a mano.
+- I dati PSA servono solo a controllare che un seriale sia valido e corrisponda all'annuncio. Si conserva l'esito, non i dati.
 - Il token è salvato nel browser per `daveroox.github.io`, dominio condiviso con le altre pagine dello stesso account.
 
 ## Test
