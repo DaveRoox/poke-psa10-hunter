@@ -32,6 +32,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
           EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
-          PSA_TOKEN: ${{ secrets.PSA_TOKEN }}
+          PSA_API_KEY: ${{ secrets.PSA_API_KEY }}
+          PSA_CONFIG: ${{ secrets.PSA_CONFIG }}
           CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
           POKEINVEST_KEY: ${{ secrets.POKEINVEST_KEY }}

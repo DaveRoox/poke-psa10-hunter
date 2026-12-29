@@ -47,8 +47,8 @@
     <details id="keys">
       <summary>Configurazione iniziale</summary>
       <ol>
-        <li>Crea le chiavi: <a target="_blank" rel="noopener" href="https://developer.ebay.com/my/keys">eBay (Production)</a>, <a target="_blank" rel="noopener" href="https://www.cardtrader.com/docs/api/full/reference">CardTrader</a> (token nelle impostazioni del profilo), <a target="_blank" rel="noopener" href="https://www.psacard.com/publicapi">PSA</a>, <a target="_blank" rel="noopener" href="https://www.pokeinvest.io/developers">PokeInvest</a>.</li>
-        <li>Salvale nei <a target="_blank" rel="noopener" id="secrets-link">secrets del repository</a> come <code>EBAY_CLIENT_ID</code>, <code>EBAY_CLIENT_SECRET</code>, <code>CARDTRADER_TOKEN</code>, <code>PSA_TOKEN</code>, <code>POKEINVEST_KEY</code>.</li>
+        <li>Crea le chiavi: <a target="_blank" rel="noopener" href="https://developer.ebay.com/my/keys">eBay (Production)</a>, <a target="_blank" rel="noopener" href="https://www.cardtrader.com/docs/api/full/reference">CardTrader</a> (token nelle impostazioni del profilo), <a target="_blank" rel="noopener" href="https://developer.collectors.com">PSA</a>, <a target="_blank" rel="noopener" href="https://www.pokeinvest.io/developers">PokeInvest</a>.</li>
+        <li>Salvale nei <a target="_blank" rel="noopener" id="secrets-link">secrets del repository</a> come <code>EBAY_CLIENT_ID</code>, <code>EBAY_CLIENT_SECRET</code>, <code>CARDTRADER_TOKEN</code>, <code>PSA_API_KEY</code>, <code>PSA_CONFIG</code>, <code>POKEINVEST_KEY</code>.</li>
         <li>Crea un <a target="_blank" rel="noopener" href="https://github.com/settings/personal-access-tokens/new">token GitHub</a> limitato a questo solo repository, con permesso <b>Actions: Read and write</b>, e incollalo qui sotto.</li>
       </ol>
     </details>
@@ -69,7 +69,7 @@
       <label>Commissioni di rivendita, % <input id="s-fee" type="number" min="0" max="50" step="0.5" required></label>
       <label>Costi import extra UE, % <input id="s-import" type="number" min="0" max="50" step="0.5" required></label>
     </div>
-    <p class="hint">Ogni verifica usa in genere una richiesta PSA. Il piano gratuito ne concede 100 al giorno.</p>
+    <p class="hint">Ogni verifica usa in genere una richiesta PSA. Il piano gratuito ne concede 25 al giorno.</p>
     <div class="actions"><button type="button" data-close>Annulla</button><button class="primary" id="s-save">Salva</button></div>
   </form>
 </dialog>

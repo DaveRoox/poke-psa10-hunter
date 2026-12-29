@@ -159,35 +159,61 @@ class Ebay:
 
 class Psa:
     """Controlla solo la validita' dei seriali. I dati PSA restano in memoria per la durata della ricerca:
-    non vengono salvati, pubblicati o usati per stimare il valore. Si conserva solo l'esito."""
-    def __init__(self, token, cache):
-        self.token, self.cache, self.exhausted, self.calls, self.reason = token, cache, False, 0, None
+    non vengono salvati, pubblicati o usati per stimare il valore. Si conserva solo l'esito.
+    Indirizzo e nomi dei campi arrivano dal secret PSA_CONFIG, perche' la documentazione PSA e' riservata."""
+    NEEDED = {"subject": "Subject", "card_number": "CardNumber", "set": "Brand", "grade": "CardGrade"}
+    OPTIONAL = {"year": "Year", "variety": "Variety"}
+
+    def __init__(self, key, config):
+        self.key, self.cache, self.exhausted, self.calls, self.reason, self.answered = key, {}, False, 0, None, False
+        try:
+            self.config = json.loads(config or "{}")
+            ready = all(isinstance(self.config.get(k), str) and self.config[k] for k in ("url", *self.NEEDED))
+            ready = ready and self.config["url"].startswith("https://api.collectors.com/") and "{cert}" in self.config["url"]
+        except (ValueError, AttributeError, TypeError):
+            ready = False
+        if not key or not ready:
+            self.stop("PSA non è ancora collegato: conferma i seriali a mano" if not key
+                      else "PSA: il secret PSA_CONFIG manca o è incompleto")
+
+    def stop(self, reason):
+        self.exhausted, self.reason = True, reason
+
+    @staticmethod
+    def pick(data, path):
+        for k in path.split("."):
+            data = data.get(k) if isinstance(data, dict) else None
+        return None if isinstance(data, (dict, list)) else data
 
     def lookup(self, cert):
-        """-> ('ok', dati) | ('missing', None) | ('unavailable', None)"""
+        """-> ('ok', dati) | ('missing', None) | ('unavailable', None). Nel dubbio non da' mai per valido un seriale."""
         if cert in self.cache:
-            return "ok", self.cache[cert]
-        if self.exhausted or not self.token:
+            return self.cache[cert]
+        if self.exhausted:
             return "unavailable", None
         try:
             self.calls += 1
-            r = http(f"https://api.psacard.com/publicapi/cert/GetByCertNumber/{cert}",
-                     {"Authorization": "bearer " + self.token}, tries=1)
+            r = http(self.config["url"].replace("{cert}", cert), {"x-api-key": self.key}, tries=1)
         except ApiError as e:
-            if e.status in (401, 403, 429):
-                self.exhausted = True
-                self.reason = ("PSA non ha ancora approvato il tuo account per l'API: i seriali vanno controllati a mano"
-                               if "approved customers" in e.body else "Limite giornaliero PSA raggiunto" if e.status == 429
-                               else "PSA rifiuta il token: controlla il secret PSA_TOKEN")
-            print("PSA:", e)
+            print("PSA: HTTP", e.status)
+            if e.status == 404 and self.answered:  # l'indirizzo funziona, quindi e' il seriale a mancare
+                self.cache[cert] = ("missing", None)
+                return self.cache[cert]
+            if e.status in (401, 403):
+                self.stop("PSA rifiuta la chiave: controlla PSA_API_KEY e che l'accesso sia attivo")
+            elif e.status == 429:
+                self.stop("Limite giornaliero PSA raggiunto")
             return "unavailable", None
-        c = (r or {}).get("PSACert")
-        if c and c.get("CertNumber"):
-            self.cache[cert] = {k: c.get(k) for k in ("CertNumber", "Year", "Brand", "CardNumber", "Subject", "Variety",
-                                                      "CardGrade", "GradeDescription")}
-            return "ok", self.cache[cert]
-        msg = norm((r or {}).get("ServerMessage"))
-        return ("missing" if "no data" in msg or "invalid cert" in msg else "unavailable"), None
+        c = {out: self.pick(r, self.config[k]) for k, out in {**self.NEEDED, **self.OPTIONAL}.items() if self.config.get(k)}
+        if any(c.get(out) in (None, "") for out in self.NEEDED.values()):
+            self.stop("PSA: i nomi dei campi in PSA_CONFIG non corrispondono alla risposta")
+            return "unavailable", None
+        number = self.pick(r, self.config["number"]) if self.config.get("number") else cert
+        if str(number).lstrip("0") != cert.lstrip("0"):
+            return "unavailable", None
+        self.answered = True
+        self.cache[cert] = ("ok", {k: "" if v is None else str(v) for k, v in c.items()})
+        return self.cache[cert]
 
 
 class PokeInvest:
@@ -591,7 +617,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
             old["value"], old["pop10"] = old["value"] or c["value"], c["pop10"]
         else:
             cards[c["id"]] = c
-    if psa.exhausted:
+    if psa.reason and any(l.get("cert") and l["status"] == "unchecked" for c in cards.values() for l in c["listings"]):
         warnings.append(psa.reason)
     return {"pokemon": pid, "name": name, "cards": list(cards.values()), "stats": stats, "sources": ["eBay"] * bool(ebay) + ["CardTrader"] * bool(ct),
             "warnings": list(dict.fromkeys(warnings))}
@@ -658,7 +684,7 @@ def main():
     opt, manual = options(env.get("OPTIONS")), json.loads(env.get("MANUAL") or "{}")
     store = Store(env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"])
     store.ensure_branch()
-    psa, pi, rates, ebay, boot = Psa(env.get("PSA_TOKEN"), {}), PokeInvest(env.get("POKEINVEST_KEY")), ecb_rates(), None, None
+    psa, pi, rates, ebay, boot = Psa(env.get("PSA_API_KEY"), env.get("PSA_CONFIG")), PokeInvest(env.get("POKEINVEST_KEY")), ecb_rates(), None, None
     if env.get("EBAY_CLIENT_ID") and env.get("EBAY_CLIENT_SECRET"):
         try:
             ebay = Ebay(env["EBAY_CLIENT_ID"], env["EBAY_CLIENT_SECRET"])

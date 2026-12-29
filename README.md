@@ -26,10 +26,30 @@ Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente
    |---|---|
    | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | https://developer.ebay.com/my/keys (Production) |
    | `CARDTRADER_TOKEN` | Impostazioni del profilo CardTrader (https://www.cardtrader.com/docs/api/full/reference) |
-   | `PSA_TOKEN` | https://www.psacard.com/publicapi (API dismessa: si passa a https://developer.collectors.com, 25 richieste al giorno). Nel frattempo i seriali si confermano a mano |
+   | `PSA_API_KEY` | Chiave dell'app su https://developer.collectors.com (25 richieste al giorno) |
+   | `PSA_CONFIG` | Indirizzo e nomi dei campi della Cert API, vedi sotto |
    | `POKEINVEST_KEY` | https://www.pokeinvest.io/developers (1.000 richieste al mese) |
 
 3. **Token GitHub** da incollare nelle impostazioni dell'app: fine-grained, solo questo repository, permesso *Actions: Read and write*.
+
+### PSA_CONFIG
+
+La documentazione PSA è riservata, quindi indirizzo e nomi dei campi non stanno nel codice. Il secret è un JSON: a destra va il nome del campo nella risposta PSA. Se un campo è dentro un altro, separali con un punto (`gruppo.campo`).
+
+```json
+{
+  "url": "INDIRIZZO/{cert}",
+  "number": "campo del seriale",
+  "subject": "campo del nome della carta",
+  "card_number": "campo del numero della carta",
+  "set": "campo del set o brand",
+  "grade": "campo del voto",
+  "year": "campo dell'anno",
+  "variety": "campo della variante"
+}
+```
+
+`number`, `year` e `variety` sono facoltativi: se la risposta non li contiene, togli la riga. Se un nome è sbagliato, nessun seriale viene dato per valido.
 
 ## Limiti
 

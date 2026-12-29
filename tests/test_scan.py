@@ -65,7 +65,7 @@ def test_photo():
     assert "65821932" in S.read_photo(slab("65821932", False))[1]
 
 class FakePsa(S.Psa):
-    def __init__(self, db): self.db, self.exhausted, self.cache, self.calls = db, False, {}, 0
+    def __init__(self, db): self.db, self.exhausted, self.reason, self.calls = db, False, None, 0
     def lookup(self, n): return ("ok", self.db[n]) if n in self.db else ("missing", None)
 OK = {"Year": "2021", "Brand": "POKEMON SWORD & SHIELD EVOLVING SKIES", "Subject": "FA/UMBREON VMAX", "CardNumber": "215", "Variety": "ALTERNATE ART SECRET",
       "CardGrade": "GEM MT 10", "GradeDescription": "", "TotalPopulation": 999}
@@ -134,11 +134,28 @@ def test_deal():
     o = S.options("{}")
     assert S.is_deal(800, 1000, o) and not S.is_deal(810, 1000, o) and not S.is_deal(50, 150, o)
 
-def test_psa_not_approved(monkeypatch):
-    def deny(*a, **k): raise S.ApiError(403, '{"Message":"Access to this API is limited to approved customers."}')
-    monkeypatch.setattr(S, "http", deny)
-    p = S.Psa("t", {})
-    assert p.lookup("65821932") == ("unavailable", None) and p.exhausted and "approvato" in p.reason
+CFG = {"url": "https://api.collectors.com/x/{cert}", "number": "a.num", "subject": "a.who", "card_number": "a.no", "set": "a.series", "grade": "g"}
+ANSWER = {"a": {"num": "065821932", "who": "FA/UMBREON VMAX", "no": 215, "series": "POKEMON EVOLVING SKIES"}, "g": 10}
+
+def test_psa_client(monkeypatch):
+    calls = []
+    def fake(url, h=None, **k):
+        calls.append((url, h))
+        if url.endswith("65821932"): return ANSWER
+        raise S.ApiError(int(url[-3:]), "")
+    monkeypatch.setattr(S, "http", fake)
+    new = lambda **k: S.Psa("key", S.json.dumps({**CFG, **k}))
+    p = new()
+    assert p.lookup("10000404") == ("unavailable", None)            # 404 prima di una risposta valida: indirizzo dubbio
+    st, c = p.lookup("65821932")
+    assert st == "ok" and S.is_ten(c) and S.has_name(c["Subject"], "Umbreon") and S.match_card([UMB[0]], "Evolving Skies", c)[0]
+    assert calls[-1][1] == {"x-api-key": "key"} and p.lookup("20000404") == ("missing", None)
+    n = len(calls); p.lookup("65821932"); assert len(calls) == n
+    assert p.lookup("10000429")[0] == "unavailable" and p.exhausted and "Limite" in p.reason
+    p = new(grade="sbagliato"); assert p.lookup("65821932") == ("unavailable", None) and "campi" in p.reason
+    p = new(number="a.no"); assert p.lookup("65821932") == ("unavailable", None)
+    for key, cfg in ((None, None), ("k", ""), ("k", "[]"), ("k", "{x"), ("k", S.json.dumps({**CFG, "url": "https://evil.test/{cert}"}))):
+        q = S.Psa(key, cfg); assert q.exhausted and q.reason and q.lookup("65821932") == ("unavailable", None)
 
 def ct(**k):
     return {"graded": True, "description": "PSA 10 cert 65821932", "bundle_size": 1, "price": {"cents": 110000, "currency": "USD"},
