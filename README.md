@@ -15,7 +15,7 @@ App: https://daveroox.github.io/poke-psa10-hunter/
 
 Una carta è un'occasione se il valore PSA 10 supera la soglia (200 €) e un'offerta costa almeno il 20% in meno, spese incluse. Le soglie si cambiano nelle impostazioni.
 
-Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente. CardTrader non fornisce feedback né foto: l'app accetta solo venditori professionali o ammessi a CardTrader Zero e PSA 10 dichiarati nella descrizione. I suoi dati si aggiornano circa una volta al giorno. Ogni ricerca usa almeno 15 richieste PokeInvest per Pokémon.
+Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente. CardTrader non fornisce feedback né foto: l'app accetta solo venditori professionali o ammessi a CardTrader Zero e PSA 10 dichiarati nella descrizione. I suoi dati si aggiornano circa una volta al giorno. Per ogni Pokémon si controllano fino a 40 carte: la prima ricerca usa una richiesta PokeInvest per carta, le successive riusano i valori per 7 giorni.
 
 ## Configurazione
 

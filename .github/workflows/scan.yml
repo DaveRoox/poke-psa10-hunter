@@ -23,9 +23,10 @@ jobs:
         run: echo "m=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with: { path: ct-index.json, key: "ct-${{ steps.month.outputs.m }}" }
+      - uses: actions/cache@v4
+        with: { path: prices.json, key: "prices-${{ github.run_id }}", restore-keys: prices- }
       - run: python scan/scan.py
         env:
-          DEBUG_CT: ${{ startsWith(inputs.request_id, 'prova-') && '1' || '' }}
           REQUEST_ID: ${{ inputs.request_id }}
           POKEMON: ${{ inputs.pokemon }}
           OPTIONS: ${{ inputs.options }}

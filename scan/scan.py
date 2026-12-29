@@ -226,11 +226,21 @@ class Psa:
 class PokeInvest:
     BASE = "https://www.pokeinvest.io/api/"
 
-    def __init__(self, key):
+    def __init__(self, key, saved=None):
         self.h, self._s, self._v = ({"X-API-Key": key} if key else {}), {}, {}
+        self.saved, self.calls = saved if saved is not None else {}, 0
 
     def prices(self, cid):
-        return http(f"{self.BASE}prices/{cid}", self.h)
+        """Valori e identificativi, riusati per 7 giorni per non consumare le richieste mensili."""
+        old = self.saved.get(cid)
+        if old and time.time() - old["t"] < 7 * 86400:
+            return old["p"]
+        r = http(f"{self.BASE}prices/{cid}", self.h)
+        self.calls += 1
+        p = {"tcgplayer_id": r.get("tcgplayer_id"), "population": r.get("population"), "best_live_listing": r.get("best_live_listing"),
+             "graded": [g for g in r.get("graded") or [] if g.get("grader") == "PSA"]}
+        self.saved[cid] = {"t": time.time(), "p": p}
+        return p
 
     def search(self, q):
         if q not in self._s:
@@ -300,9 +310,6 @@ class CardTrader:
                     seen["gradate"] += 1
                     d = p.get("description") or ""
                     seen["psa10"] += bool(PSA10.search(d))
-                    if os.environ.get("DEBUG_CT"):
-                        props = {k: v for k, v in (p.get("properties_hash") or {}).items() if v not in (None, "", False)}
-                        print("   ", card["name"], card["set"], "|", repr(p["graded"]), "|", d[:90].replace("\n", " "), "|", props, "|", p.get("price"), (p.get("user") or {}).get("user_type"), (p.get("user") or {}).get("can_sell_via_hub"))
                 l = ct_listing(p, bp, card, rates)
                 if l:
                     out.append(l)
@@ -501,7 +508,7 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                 if (c.get("type") == "card" and has_name(c["name"], name)
                         and (c.get("psa_10_usd") or 0) / rates["USD"] >= opt["min_value"]):
                     pool[c["id"]] = c
-        for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:15]:
+        for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:40]:
             p = pi.prices(c["id"])
             g = next((g for g in p.get("graded") or [] if g.get("grader") == "PSA" and str(g.get("grade")).replace("PSA ", "") in ("10", "10.0")), None)
             if not g or not g.get("median_usd"):
@@ -627,7 +634,11 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
             cards[cid] = {"id": cid, "name": c["name"] if c else l["title"], "set": c["set"] if c else "",
                           "page": c["page_url"] if c else None, "image": image, "value": value, "pop10": None, "listings": []}
         cards[cid]["listings"].append(l)
-    for c in leads(pi, name, opt, rates, warnings, ct, psa):
+    before = Counter(ct.seen) if ct else Counter()
+    extra = leads(pi, name, opt, rates, warnings, ct, psa)
+    if ct:
+        stats["ct"] = {k: ct.seen[k] - before[k] for k in ("offerte", "gradate", "psa10")}
+    for c in extra:
         if c["id"] in cards:
             old = cards[c["id"]]
             old["listings"] += c["listings"]
@@ -707,6 +718,10 @@ def main():
             ebay = Ebay(env["EBAY_CLIENT_ID"], env["EBAY_CLIENT_SECRET"])
         except ApiError as e:
             boot = f"Accesso eBay rifiutato (HTTP {e.status}): controlla le chiavi"
+    try:
+        pi.saved = json.load(open("prices.json"))
+    except (OSError, ValueError):
+        pass
     ct = None
     if env.get("CARDTRADER_TOKEN"):
         try:
@@ -725,8 +740,10 @@ def main():
             res.setdefault("warnings", []).append(boot)
         res.update(request_id=req, scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         store.write(f"results/{pid}.json", lambda _: res)
+        json.dump(pi.saved, open("prices.json", "w"))
     if ct:
         print("CardTrader:", dict(ct.seen))
+    print("Richieste PokeInvest per i valori:", pi.calls)
     print("Richieste PSA usate:", psa.calls)
     if failed:
         sys.exit(1)

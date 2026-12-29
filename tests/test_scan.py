@@ -191,3 +191,10 @@ def test_scan_with_cardtrader(tmp_path, monkeypatch):
     r = S.scan(197, "Umbreon", S.options("{}"), [], None, FakePsa({"65821932": OK}), P(), {"EUR": 1, "USD": 1.1}, t)
     assert r["sources"] == ["CardTrader"] and r["cards"][0]["value"]["n"] == 57
     assert [(l["price_eur"], l["status"]) for l in r["cards"][0]["listings"]] == [(1000, "verified"), (1200, "unchecked")]
+
+def test_prices_are_reused(monkeypatch):
+    n = []
+    monkeypatch.setattr(S, "http", lambda u, h=None: n.append(u) or {"tcgplayer_id": 1, "graded": [{"grader": "PSA", "grade": "10"}, {"grader": "CGC"}]})
+    saved = {"old": {"t": 0, "p": {}}}
+    p = S.PokeInvest("k", saved); p.prices("a"); p.prices("a"); p.prices("old")
+    assert len(n) == 2 == p.calls and len(saved["a"]["p"]["graded"]) == 1
