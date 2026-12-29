@@ -10,7 +10,7 @@ const API = `https://api.github.com/repos/${REPO.owner}/${REPO.name}`;
 const KEY = 'psa10-hunter';
 
 // ---------- stato locale ----------
-const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, manual: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], settings: { ...DEFAULTS }, token: '' });
+const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], settings: { ...DEFAULTS }, token: '' });
 let S = blank();
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -117,11 +117,10 @@ async function scan(ids) {
   if (!S.token) { openSettings(true); return; }
   const req = `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const { fee, import: imp, ...options } = S.settings;
-  const manual = Object.fromEntries(ids.filter((i) => S.manual[i]?.length).map((i) => [i, S.manual[i].filter((m) => m.card).map(({ card: c, checked, ...m }) => ({ ...m, card: { id: c.id, name: c.name, set: c.set, page: c.page } }))]));
   const started = Date.now();
   ids.forEach((i) => { S.pending[i] = { req, started }; }); save(); render();
   try {
-    const r = await gh('/actions/workflows/scan.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { request_id: req, pokemon: ids.join(','), options: JSON.stringify(options), manual: JSON.stringify(manual) } }) });
+    const r = await gh('/actions/workflows/scan.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { request_id: req, pokemon: ids.join(','), options: JSON.stringify(options) } }) });
     if (!r.ok) throw Object.assign(new Error(explain(r.status)), { status: r.status });
     poll();
   } catch (e) {
@@ -178,30 +177,14 @@ function landed(l) {
   return (chf + (vat > 5 ? vat + fee : 0)) / S.chf;
 }
 const net = (c, l) => (c.value ? c.value.median_eur * (1 - S.settings.fee / 100) - landed(l) : null);
-// Unisce ai risultati le offerte aggiunte a mano: l'esito di PSA, se c'è, vince sulla conferma personale.
-function merged(id) {
-  const mine = S.manual[id] || [], done = new Set(), same = (l) => mine.find((m) => m.url === l.url && m.cert === l.cert);
-  const cards = (S.results[id]?.cards || []).map((c) => ({ ...c, listings: c.listings.filter((l) => {
-    if (!l.manual) return true;
-    const m = same(l);
-    if (!m || (l.status === 'unchecked' && m.card)) return false;
-    done.add(m); return true;
-  }) })).filter((c) => c.lead || c.listings.length);
-  for (const m of mine) {
-    if (!m.card || done.has(m)) continue;
-    let c = cards.find((x) => x.id === m.card.id);
-    if (!c) cards.push(c = { ...m.card, listings: [] });
-    c.listings.push({ platform: m.platform, url: m.url, seller: m.seller, price_eur: m.price, ship_eur: m.ship, cert: m.cert, manual: true, sure: true, status: m.checked ? 'verified' : 'unchecked', own: m });
-  }
-  return cards;
-}
+const cardsOf = (id) => (S.results[id]?.cards || []).map((c) => ({ ...c, listings: c.listings.filter((l) => !l.manual) })).filter((c) => c.lead || c.listings.length);
 const ref = (l) => `${l.url}|${l.cert}`;
 const discount = (c, l) => (c.value ? 1 - landed(l) / c.value.median_eur : null);
 const deal = (c, l) => !c.value || (c.value.median_eur >= S.settings.min_value && discount(c, l) >= S.settings.min_discount / 100);
 function view(id) {
-  return merged(id).map((c) => {
-    const ls = c.listings.map((l) => (l.status === 'unchecked' && !l.manual && S.confirmed.includes(ref(l)) ? { ...l, status: 'verified', byMe: true } : l))
-      .filter((l) => l.manual || (deal(c, l) && !['mismatch', 'missing'].includes(l.status) && (!S.strict || l.status === 'verified'))).map((l) => ({ ...l, net: net(c, l) })).sort((a, b) => (b.status === 'verified') - (a.status === 'verified') || (b.net ?? -1e9) - (a.net ?? -1e9));
+  return cardsOf(id).map((c) => {
+    const ls = c.listings.map((l) => (l.status === 'unchecked' && S.confirmed.includes(ref(l)) ? { ...l, status: 'verified', byMe: true } : l))
+      .filter((l) => deal(c, l) && !['mismatch', 'missing'].includes(l.status) && (!S.strict || l.status === 'verified')).map((l) => ({ ...l, net: net(c, l) })).sort((a, b) => (b.status === 'verified') - (a.status === 'verified') || (b.net ?? -1e9) - (a.net ?? -1e9));
     const ok = ls.filter((l) => !['mismatch', 'missing'].includes(l.status) && l.net != null).sort((a, b) => b.net - a.net);
     return { ...c, ls, best: ok.length ? ok[0].net : null };
   }).filter((c) => c.ls.length || c.lead).sort((a, b) => (b.best ?? -1e9) - (a.best ?? -1e9) || (b.value?.median_eur ?? 0) - (a.value?.median_eur ?? 0));
@@ -216,14 +199,13 @@ function listing(id, c, l) {
     safeUrl(l.image) ? el('img', { src: safeUrl(l.image), alt: `Foto dell’annuncio di ${l.seller || 'venditore'}`, loading: 'lazy' }) : el('div', { className: 'noimg' }, 'Foto nel link'),
     el('div', { className: 'top' }, link(l.seller ? `${l.platform}: ${l.seller}` : `Offerta su ${l.platform}`, l.url), el('span', { className: 'price' }, eur(l.price_eur))),
     el('div', {},
-      el('p', {}, l.trust ? `${l.trust[0].toUpperCase()}${l.trust.slice(1)}, controlla feedback e foto sul sito` : l.tip ? 'Venditore e foto da controllare nell’annuncio' : l.manual ? 'Venditore controllato da te' : `${l.feedback_pct.toLocaleString('it-IT')}% positivi su ${l.feedback_n.toLocaleString('it-IT')} feedback`, l.country ? `, da ${l.country}` : ''),
+      el('p', {}, l.trust ? `${l.trust[0].toUpperCase()}${l.trust.slice(1)}, controlla feedback e foto sul sito` : l.tip ? 'Venditore e foto da controllare nell’annuncio' : `${l.feedback_pct.toLocaleString('it-IT')}% positivi su ${l.feedback_n.toLocaleString('it-IT')} feedback`, l.country ? `, da ${l.country}` : ''),
       el('p', {}, `Costo totale stimato ${eur(landed(l))}`, l.ship_eur == null ? ', spedizione da verificare' : '', extra ? ', import incluso' : '', l.net != null ? `. Margine ${eur(l.net, true)}` : ''),
       c.value ? el('p', {}, `${Math.abs(Math.round(discount(c, l) * 100))}% ${discount(c, l) >= 0 ? 'sotto' : 'sopra'} il valore di mercato`) : null,
-      el('p', { className: `st ${l.status}` }, l.own?.checked || l.byMe ? 'Seriale confermato da te' : STATUS[l.status] || l.status, l.note ? `: ${l.note}` : ''),
+      el('p', { className: `st ${l.status}` }, l.byMe ? 'Seriale confermato da te' : STATUS[l.status] || l.status, l.note ? `: ${l.note}` : ''),
       pct < 0.5 ? el('p', { className: 'st mismatch' }, 'Prezzo molto sotto il mercato: controlla con cura prima di comprare') : null,
       l.cert ? el('p', {}, link(`Seriale ${l.cert} su PSA`, `https://www.psacard.com/cert/${encodeURIComponent(l.cert)}`)) : null,
-      l.cert && !l.manual && (l.byMe || l.status === 'unchecked') ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: Boolean(l.byMe), onchange: (e) => { toggle('confirmed', ref(l), e.target.checked); render(); } }), 'Su PSA è questa carta, voto 10, come in foto') : null,
-      l.own ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: Boolean(l.own.checked), onchange: (e) => { l.own.checked = e.target.checked; save(); render(); } }), 'Su PSA è questa carta, voto 10, come in foto') : null));
+      l.cert && (l.byMe || l.status === 'unchecked') ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: Boolean(l.byMe), onchange: (e) => { toggle('confirmed', ref(l), e.target.checked); render(); } }), 'Su PSA è questa carta, voto 10, come in foto') : null));
 }
 function cardView(id, c) {
   const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
@@ -232,7 +214,7 @@ function cardView(id, c) {
   const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
   return el('details', { className: 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
     el('summary', {}, el('span', { className: 'chev' }), thumb ? el('img', { className: 'thumb', src: thumb, alt: `Carta ${name}`, loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
-      el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, c.ls.length ? `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}` : 'nessuna offerta aggiunta'].filter(Boolean).join(' · '))),
+      el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, c.ls.length ? `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}` : 'nessuna offerta conveniente'].filter(Boolean).join(' · '))),
       el('div', { className: 'gain' }, !c.ls.length ? [el('b', {}, eur(c.value.median_eur)), el('small', {}, 'valore')] : [el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine')])),
     el('dl', { className: 'facts' },
       v ? fact('Valore PSA 10', eur(v.median_eur)) : fact('Valore PSA 10', 'nessuna vendita recente'),
@@ -243,7 +225,6 @@ function cardView(id, c) {
     v && v.n < 5 ? el('p', { className: 'msg warn' }, 'Poche vendite: il valore è poco affidabile.') : null,
     v && c.listings.some((l) => !l.sure) ? el('p', { className: 'msg warn' }, 'Abbinamento incerto: controlla set e variante.') : null,
     c.ls.map((l) => listing(id, c, l)),
-    v ? el('button', { onclick: () => openManual(id, c.id) }, 'Aggiungi offerta per questa carta') : null,
     el('p', { className: 'msg' }, 'Cerca anche su ', link('Cardmarket', `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${q}`), ', ', link('Vinted', `https://www.vinted.it/catalog?search_text=${q}%20PSA%2010`),
       c.page ? [' o apri lo ', link('storico vendite', c.page)] : null, '.'));
 }
@@ -256,8 +237,8 @@ function sourceText(on) {
   return `${on.length ? `Cercato in automatico su ${on.join(' e ')}.` : 'Nessun sito di vendita collegato: le offerte non vengono ancora cercate.'}${off.length ? ` Da collegare: ${off.join(' e ')}.` : ''} Cardmarket non permette la ricerca automatica.`;
 }
 function targetView(id) {
-  const r = S.results[id], p = S.pending[id], all = view(id), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length && c.value?.median_eur >= S.settings.min_value), mine = S.manual[id] || [];
-  const hidden = merged(id).flatMap((c) => c.listings).filter((l) => !l.manual && ['mismatch', 'missing'].includes(l.status)).length;
+  const r = S.results[id], p = S.pending[id], all = view(id), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length && c.value?.median_eur >= S.settings.min_value);
+  const hidden = cardsOf(id).flatMap((c) => c.listings).filter((l) => ['mismatch', 'missing'].includes(l.status)).length;
   const sub = p ? 'Ricerca in corso, di solito qualche minuto' : r?.scanned_at ? `${cards.length} ${cards.length === 1 ? 'occasione' : 'occasioni'} · ${when(r.scanned_at)}` : 'Mai cercato';
   const best = cards[0]?.best;
   return el('details', { className: 'target', open: !S.closed.includes(id), ontoggle: (e) => { if (e.target.classList.contains('target')) { toggle('closed', id, !e.target.open); drawToggle(); } } },
@@ -266,17 +247,15 @@ function targetView(id) {
     el('div', { className: 'body' },
       el('div', { className: 'row' },
         el('button', { className: 'primary', disabled: Boolean(p), onclick: () => scan([id]) }, p ? 'Ricerca in corso…' : 'Aggiorna'),
-        el('button', { onclick: () => openManual(id) }, 'Aggiungi offerta'),
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
       r?.scanned_at ? el('p', { className: 'msg' }, sourceText(r.sources || [])) : null,
-      mine.map((m, i) => el('p', { className: 'msg' }, 'Offerta tua: ', link(`${m.seller}, ${eur(m.price)}`, m.url), ' ', el('button', { className: 'link', onclick: () => { S.manual[id].splice(i, 1); save(); render(); } }, 'Togli'))),
       cards.map((c) => cardView(id, c)),
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna occasione ora: servono offerte almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
       rest.length ? el('details', { className: 'card', open: S.openCards.includes(`${id}/rest`), ontoggle: (e) => { if (e.target === e.currentTarget) toggle('openCards', `${id}/rest`, e.target.open); } },
-        el('summary', {}, el('span', { className: 'chev' }), el('div', { className: 'who' }, el('h3', {}, 'Carte di valore senza occasioni'), el('p', {}, `${rest.length}, da cercare a mano`))),
+        el('summary', {}, el('span', { className: 'chev' }), el('div', { className: 'who' }, el('h3', {}, 'Altre carte controllate'), el('p', {}, `${rest.length}, nessuna offerta conveniente ora`))),
         rest.map((c) => cardView(id, c))) : null,
-      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna offerta almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
       hidden ? el('p', { className: 'msg' }, `${hidden} ${hidden === 1 ? 'offerta scartata' : 'offerte scartate'} perché il seriale non torna.`) : null));
 }
 function drawToggle() { $('toggle-all').textContent = S.targets.every((i) => S.closed.includes(i)) ? 'Apri tutti' : 'Chiudi tutti'; }
@@ -291,7 +270,7 @@ function render() {
 function removeTarget(id) {
   if (!confirm(`Rimuovere ${label(id)} e i suoi risultati?`)) return;
   S.targets = S.targets.filter((x) => x !== id);
-  delete S.results[id]; delete S.manual[id]; delete S.pending[id]; save(); render();
+  delete S.results[id]; delete S.pending[id]; save(); render();
 }
 
 // ---------- finestre ----------
@@ -331,24 +310,6 @@ $('settings-form').addEventListener('submit', async (e) => {
   S.token = token; S.settings.markets = markets; S.settings.country = $('s-country').value;
   NUMS.forEach((k) => { S.settings[k] = Number($(`s-${k}`).value); });
   save(); $('settings').close(); render(); toast('Impostazioni salvate');
-});
-let manualFor;
-function openManual(id, card) {
-  if (!merged(id).some((c) => c.value)) return toast('Premi prima Aggiorna, così puoi scegliere la carta');
-  manualFor = id; $('manual-form').reset();
-  $('m-card').replaceChildren(el('option', { value: '' }, 'Scegli la carta'), ...merged(id).filter((c) => c.value).map((c) => el('option', { value: c.id }, `${c.name}, ${c.set}`)));
-  $('m-card').value = card || '';
-  $('manual-title').textContent = `Aggiungi un’offerta per ${label(id)}`; $('manual').showModal();
-}
-$('manual-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const url = safeUrl($('m-url').value);
-  if (!url) return toast('Il link deve iniziare con https://');
-  const host = new URL(url).hostname.replace(/^www\./, '');
-  const c = merged(manualFor).find((x) => x.id === $('m-card').value);
-  const card = c && { id: c.id, name: c.name, set: c.set, page: c.page, image: c.image, value: c.value, pop10: c.pop10 };
-  (S.manual[manualFor] ||= []).push({ url, card, platform: host === 'cardmarket.com' ? 'Cardmarket' : host, cert: $('m-cert').value.trim(), price: Number($('m-price').value), ship: Number($('m-ship').value || 0), seller: $('m-seller').value.trim() });
-  save(); $('manual').close(); render(); toast(card ? 'Offerta aggiunta: ora controlla il seriale su PSA' : 'Offerta aggiunta. Premi Aggiorna per verificarla');
 });
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 $('open-settings').addEventListener('click', () => openSettings());
