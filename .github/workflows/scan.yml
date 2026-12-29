@@ -25,6 +25,7 @@ jobs:
         with: { path: ct-index.json, key: "ct-${{ steps.month.outputs.m }}" }
       - run: python scan/scan.py
         env:
+          DEBUG_CT: ${{ startsWith(inputs.request_id, 'prova-') && '1' || '' }}
           REQUEST_ID: ${{ inputs.request_id }}
           POKEMON: ${{ inputs.pokemon }}
           OPTIONS: ${{ inputs.options }}

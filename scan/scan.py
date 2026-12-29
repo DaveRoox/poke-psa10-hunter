@@ -5,6 +5,7 @@ Usa solo API ufficiali: eBay Browse, PSA Public API, PokeInvest, cambi BCE.
 """
 import base64, io, json, os, re, statistics, sys, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
+from collections import Counter
 from datetime import datetime, timezone
 from xml.etree import ElementTree
 
@@ -262,7 +263,7 @@ class CardTrader:
     BASE = "https://api.cardtrader.com/api/v2/"
 
     def __init__(self, token, path):
-        self.h = {"Authorization": "Bearer " + token}
+        self.h, self.seen = {"Authorization": "Bearer " + token}, Counter()
         try:
             self.index = json.load(open(path))
         except (OSError, ValueError):
@@ -289,9 +290,19 @@ class CardTrader:
         return out
 
     def offers(self, card, tcg, rates):
-        out = []
-        for bp in self.index.get(str(tcg), [])[:3]:
+        out, seen = [], self.seen
+        ids = self.index.get(str(tcg), [])
+        seen["carte"] += bool(ids)
+        for bp in ids[:3]:
             for p in (self.get(f"marketplace/products?blueprint_id={bp}") or {}).get(str(bp), []):
+                seen["offerte"] += 1
+                if p.get("graded"):
+                    seen["gradate"] += 1
+                    d = p.get("description") or ""
+                    seen["psa10"] += bool(PSA10.search(d))
+                    if os.environ.get("DEBUG_CT"):
+                        props = {k: v for k, v in (p.get("properties_hash") or {}).items() if v not in (None, "", False)}
+                        print("   ", card["name"], card["set"], "|", repr(p["graded"]), "|", d[:90].replace("\n", " "), "|", props, "|", p.get("price"), (p.get("user") or {}).get("user_type"), (p.get("user") or {}).get("can_sell_via_hub"))
                 l = ct_listing(p, bp, card, rates)
                 if l:
                     out.append(l)
@@ -714,6 +725,8 @@ def main():
             res.setdefault("warnings", []).append(boot)
         res.update(request_id=req, scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         store.write(f"results/{pid}.json", lambda _: res)
+    if ct:
+        print("CardTrader:", dict(ct.seen))
     print("Richieste PSA usate:", psa.calls)
     if failed:
         sys.exit(1)
