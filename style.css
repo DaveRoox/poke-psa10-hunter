@@ -53,6 +53,8 @@ details[open] > summary .chev { transform: rotate(45deg); }
 .who p { margin: 0; color: var(--soft); font-size: .88rem; }
 .body { padding: 0 14px 14px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.setpick { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: .92rem; font-weight: 600; }
+.setpick select { flex: 1; min-width: 0; font-weight: 400; font-size: 16px; }
 .msg { font-size: .9rem; margin: 0 0 10px; color: var(--soft); }
 .msg.warn { color: var(--warn); } .msg.bad { color: var(--bad); }
 

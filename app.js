@@ -10,7 +10,7 @@ const API = `https://api.github.com/repos/${REPO.owner}/${REPO.name}`;
 const KEY = 'psa10-hunter';
 
 // ---------- stato locale ----------
-const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], settings: { ...DEFAULTS }, token: '' });
+const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], sets: {}, settings: { ...DEFAULTS }, token: '' });
 let S = blank();
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -237,10 +237,14 @@ function sourceText(on) {
   return `${on.length ? `Cercato in automatico su ${on.join(' e ')}.` : 'Nessun sito di vendita collegato: le offerte non vengono ancora cercate.'}${off.length ? ` Da collegare: ${off.join(' e ')}.` : ''} Cardmarket non permette la ricerca automatica.`;
 }
 function targetView(id) {
-  const r = S.results[id], p = S.pending[id], all = view(id), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length && c.value?.median_eur >= S.settings.min_value);
+  const r = S.results[id], p = S.pending[id], every = view(id).filter((c) => c.ls.length || c.value?.median_eur >= S.settings.min_value);
+  const count = {};
+  for (const c of every) if (c.set) count[c.set] = (count[c.set] || 0) + 1;
+  const sets = Object.keys(count).sort((a, b) => a.localeCompare(b, 'it')), set = count[S.sets[id]] ? S.sets[id] : '';
+  const all = every.filter((c) => !set || c.set === set), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length), deals = every.filter((c) => c.ls.length);
   const hidden = cardsOf(id).flatMap((c) => c.listings).filter((l) => ['mismatch', 'missing'].includes(l.status)).length;
-  const sub = p ? 'Ricerca in corso, di solito qualche minuto' : r?.scanned_at ? `${cards.length} ${cards.length === 1 ? 'occasione' : 'occasioni'} · ${when(r.scanned_at)}` : 'Mai cercato';
-  const best = cards[0]?.best;
+  const sub = p ? 'Ricerca in corso, di solito qualche minuto' : r?.scanned_at ? `${deals.length} ${deals.length === 1 ? 'occasione' : 'occasioni'} · ${when(r.scanned_at)}` : 'Mai cercato';
+  const best = deals[0]?.best;
   return el('details', { className: 'target', open: !S.closed.includes(id), ontoggle: (e) => { if (e.target.classList.contains('target')) { toggle('closed', id, !e.target.open); drawToggle(); } } },
     el('summary', {}, sprite(id), el('div', { className: 'who' }, el('h2', {}, label(id)), el('p', {}, sub)),
       best > 0 ? el('div', { className: 'gain' }, el('b', { className: 'pos' }, eur(best, true)), el('small', {}, 'migliore')) : null, el('span', { className: 'chev' })),
@@ -248,11 +252,13 @@ function targetView(id) {
       el('div', { className: 'row' },
         el('button', { className: 'primary', disabled: Boolean(p), onclick: () => scan([id]) }, p ? 'Ricerca in corso…' : 'Aggiorna'),
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
+      sets.length > 1 ? el('label', { className: 'setpick' }, 'Espansione', el('select', { onchange: (e) => { S.sets[id] = e.target.value; save(); render(); $('targets').querySelector(`[data-set="${id}"]`)?.focus(); }, 'data-set': String(id) },
+        el('option', { value: '' }, `Tutte (${every.length})`), sets.map((x) => el('option', { value: x, selected: x === set }, `${x} (${count[x]})`)))) : null,
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
       r?.scanned_at ? el('p', { className: 'msg' }, sourceText(r.sources || [])) : null,
       cards.map((c) => cardView(id, c)),
-      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna occasione ora: servono offerte almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, set && deals.length ? `Nessuna occasione in ${set}. In altre espansioni: ${deals.length}.` : `Nessuna occasione ora: servono offerte almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
       rest.length ? el('details', { className: 'card', open: S.openCards.includes(`${id}/rest`), ontoggle: (e) => { if (e.target === e.currentTarget) toggle('openCards', `${id}/rest`, e.target.open); } },
         el('summary', {}, el('span', { className: 'chev' }), el('div', { className: 'who' }, el('h3', {}, 'Altre carte controllate'), el('p', {}, `${rest.length}, nessuna offerta conveniente ora`))),
         rest.map((c) => cardView(id, c))) : null,
@@ -270,7 +276,7 @@ function render() {
 function removeTarget(id) {
   if (!confirm(`Rimuovere ${label(id)} e i suoi risultati?`)) return;
   S.targets = S.targets.filter((x) => x !== id);
-  delete S.results[id]; delete S.pending[id]; save(); render();
+  delete S.results[id]; delete S.sets[id]; delete S.pending[id]; save(); render();
 }
 
 // ---------- finestre ----------
