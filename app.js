@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const EU = new Set('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE'.split(' '));
 const MARKETS = { EBAY_IT: 'Italia', EBAY_DE: 'Germania', EBAY_FR: 'Francia', EBAY_ES: 'Spagna', EBAY_GB: 'Regno Unito', EBAY_US: 'Stati Uniti' };
-const DEFAULTS = { markets: ['EBAY_IT', 'EBAY_DE', 'EBAY_US'], country: 'IT', min_value: 200, min_discount: 20, min_price: 40, max_checks: 8, min_pct: 99, min_n: 100, fee: 13, import: 22 };
+const DEFAULTS = { markets: ['EBAY_IT', 'EBAY_DE', 'EBAY_US'], country: 'CH', min_value: 200, min_discount: 20, min_price: 40, max_checks: 8, min_pct: 99, min_n: 100, fee: 13, import: 22 };
 const STATUS = { verified: 'Seriale verificato su PSA', mismatch: 'Attenzione', missing: 'Seriale inesistente', unreadable: 'Non verificabile', unchecked: 'Non ancora controllato' };
 const REPO = location.hostname.endsWith('.github.io')
   ? { owner: location.hostname.split('.')[0], name: location.pathname.split('/')[1] }
@@ -10,11 +10,12 @@ const API = `https://api.github.com/repos/${REPO.owner}/${REPO.name}`;
 const KEY = 'psa10-hunter';
 
 // ---------- stato locale ----------
-const blank = () => ({ targets: [], results: {}, manual: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], settings: { ...DEFAULTS }, token: '' });
+const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, manual: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], settings: { ...DEFAULTS }, token: '' });
 let S = blank();
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
   S = { ...S, ...saved, settings: { ...DEFAULTS, ...saved.settings } };
+  if (saved.settings && !saved.v) S.settings.country = 'CH'; // le prime versioni davano per scontata l'Italia
 } catch { /* dati illeggibili: si riparte da zero */ }
 const save = () => {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Il browser non riesce a salvare i dati'); }
@@ -92,7 +93,7 @@ async function addTarget(id) {
   if (S.targets.includes(id)) return toast(`${label(id)} è già nella lista`);
   S.targets.unshift(id); S.closed = S.closed.filter((x) => x !== id); save(); render();
   if (S.token) scan([id]);
-  else { const r = await fetchResult(id).catch(() => null); if (r && S.targets.includes(id)) { S.results[id] = r; save(); render(); } }
+  else { const r = await fetchResult(id).catch(() => null); if (r && S.targets.includes(id)) { if (r.chf) S.chf = r.chf; S.results[id] = r; save(); render(); } }
 }
 
 // ---------- GitHub ----------
@@ -157,6 +158,7 @@ async function poll() {
 }
 function finish(id, res) {
   delete S.pending[id];
+  if (res.chf) S.chf = res.chf;
   if (S.targets.includes(id)) {
     const old = S.results[id];
     S.results[id] = res.error && old?.cards ? { ...old, error: res.error, log: res.log } : res;
@@ -165,7 +167,16 @@ function finish(id, res) {
 }
 
 // ---------- calcoli ----------
-const landed = (l) => (l.price_eur + (l.ship_eur || 0)) * (l.country && !EU.has(l.country) ? 1 + S.settings.import / 100 : 1);
+// Svizzera: ogni invio dall'estero paga IVA 8,1% e lo sdoganamento della Posta (tariffe di dicembre 2026, IVA esclusa).
+const abroad = (l) => (S.settings.country === 'CH' ? l.country !== 'CH' : Boolean(l.country) && !EU.has(l.country));
+function landed(l) {
+  const base = l.price_eur + (l.ship_eur || 0);
+  if (!abroad(l)) return base;
+  if (S.settings.country !== 'CH') return base * (1 + S.settings.import / 100);
+  const chf = base * S.chf, vat = chf * 0.081;
+  const fee = Math.min(70, (!l.country || EU.has(l.country) ? 13 : 16) + chf * 0.03) * 1.081;
+  return (chf + (vat > 5 ? vat + fee : 0)) / S.chf;
+}
 const net = (c, l) => (c.value ? c.value.median_eur * (1 - S.settings.fee / 100) - landed(l) : null);
 // Unisce ai risultati le offerte aggiunte a mano: l'esito di PSA, se c'è, vince sulla conferma personale.
 function merged(id) {
@@ -199,7 +210,7 @@ function view(id) {
 // ---------- pagina ----------
 const toggle = (list, id, on) => { S[list] = S[list].filter((x) => x !== id); if (on) S[list].push(id); save(); };
 function listing(id, c, l) {
-  const extra = l.country && !EU.has(l.country);
+  const extra = abroad(l);
   const pct = c.value ? landed(l) / c.value.median_eur : 1;
   return el('div', { className: 'listing' },
     safeUrl(l.image) ? el('img', { src: safeUrl(l.image), alt: `Foto dell’annuncio di ${l.seller || 'venditore'}`, loading: 'lazy' }) : el('div', { className: 'noimg' }, 'Foto nel link'),
@@ -302,7 +313,7 @@ async function tokenProblem(t) {
 }
 function openSettings(setup) {
   tokenMsg('');
-  $('s-token').value = S.token;
+  $('s-token').value = S.token; $('s-country').value = S.settings.country;
   document.querySelectorAll('#s-markets input').forEach((i) => { i.checked = S.settings.markets.includes(i.value); });
   NUMS.forEach((k) => { $(`s-${k}`).value = S.settings[k]; });
   $('keys').open = Boolean(setup) || !S.token;
@@ -317,7 +328,7 @@ $('settings-form').addEventListener('submit', async (e) => {
   const problem = await tokenProblem(token);
   $('s-save').disabled = false; $('s-save').textContent = 'Salva';
   if (problem) return tokenMsg(problem);
-  S.token = token; S.settings.markets = markets;
+  S.token = token; S.settings.markets = markets; S.settings.country = $('s-country').value;
   NUMS.forEach((k) => { S.settings[k] = Number($(`s-${k}`).value); });
   save(); $('settings').close(); render(); toast('Impostazioni salvate');
 });

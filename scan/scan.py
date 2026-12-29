@@ -704,7 +704,7 @@ def options(raw):
     o = json.loads(raw or "{}")
     ok = {"EBAY_IT", "EBAY_DE", "EBAY_FR", "EBAY_ES", "EBAY_GB", "EBAY_US"}
     return {"markets": [m for m in o.get("markets", []) if m in ok] or ["EBAY_IT", "EBAY_DE", "EBAY_US"],
-            "country": o.get("country") if re.fullmatch(r"[A-Z]{2}", o.get("country") or "") else "IT",
+            "country": o.get("country") if re.fullmatch(r"[A-Z]{2}", o.get("country") or "") else "CH",
             "min_price": max(1, int(o.get("min_price", 40))), "min_value": max(1, float(o.get("min_value", 200))),
             "min_discount": min(90, max(0, float(o.get("min_discount", 20)))), "min_pct": float(o.get("min_pct", 99)),
             "min_n": int(o.get("min_n", 100)), "max_checks": min(30, max(1, int(o.get("max_checks", 8))))}
@@ -746,7 +746,7 @@ def main():
             res = {"pokemon": pid, "name": names[pid], "error": "Ricerca interrotta da un errore, dettagli nel log di GitHub Actions"}
         if boot:
             res.setdefault("warnings", []).append(boot)
-        res.update(request_id=req, scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        res.update(chf=rates.get("CHF"), request_id=req, scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         store.write(f"results/{pid}.json", lambda _: res)
         json.dump(pi.saved, open("prices.json", "w"))
     if ct:

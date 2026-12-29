@@ -67,7 +67,8 @@
       <label>Feedback positivi minimi, % <input id="s-min_pct" type="number" min="90" max="100" step="0.1" required></label>
       <label>Feedback minimi, numero <input id="s-min_n" type="number" min="0" step="1" required></label>
       <label>Commissioni di rivendita, % <input id="s-fee" type="number" min="0" max="50" step="0.5" required></label>
-      <label>Costi import extra UE, % <input id="s-import" type="number" min="0" max="50" step="0.5" required></label>
+      <label>Consegna in <select id="s-country"><option value="CH">Svizzera</option><option value="IT">Italia</option></select></label>
+      <label>Import extra UE (solo Italia), % <input id="s-import" type="number" min="0" max="50" step="0.5" required></label>
     </div>
     <p class="hint">Ogni verifica usa in genere una richiesta PSA. Il piano gratuito ne concede 25 al giorno.</p>
     <div class="actions"><button type="button" data-close>Annulla</button><button class="primary" id="s-save">Salva</button></div>

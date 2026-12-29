@@ -52,6 +52,10 @@ La documentazione PSA è riservata, quindi indirizzo e nomi dei campi non stanno
 
 `number`, `valid`, `year` e `variety` sono facoltativi: se la risposta non li contiene, togli la riga. Se un nome è sbagliato, nessun seriale viene dato per valido.
 
+## Costi di importazione
+
+Con consegna in Svizzera ogni offerta dall'estero include IVA 8,1% e sdoganamento della Posta (13 CHF dall'UE o 16 CHF da altri paesi, più 3% del valore, massimo 70 CHF, IVA esclusa). Se il paese del venditore non è noto si presume estero. Corrieri privati possono costare di più.
+
 ## Limiti
 
 - **Cardmarket** blocca gli accessi automatici e non accetta nuove richieste per la sua API. Le sue offerte si aggiungono a mano; il resto dei controlli è automatico.
