@@ -69,6 +69,7 @@ Con consegna in Svizzera ogni offerta dall'estero include IVA 8,1% e sdoganament
 
 ```
 pip install -r scan/requirements.txt pytest "qrcode[pil]"
+python version.py   # dopo ogni modifica ad app.js o style.css
 pytest tests
 ```
 

@@ -198,3 +198,9 @@ def test_prices_are_reused(monkeypatch):
     saved = {"old": {"t": 0, "p": {}}}
     p = S.PokeInvest("k", saved); p.prices("a"); p.prices("a"); p.prices("old")
     assert len(n) == 2 == p.calls and len(saved["a"]["p"]["graded"]) == 1
+
+def test_page_points_to_current_files():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+    import version
+    html = open(os.path.join(version.ROOT, "index.html"), encoding="utf8").read()
+    assert html.count("?v=") == 2 and version.stamped(html) == html, "esegui: python version.py"
