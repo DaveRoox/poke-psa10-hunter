@@ -166,6 +166,7 @@ class Psa:
     OPTIONAL = {"year": "Year", "variety": "Variety"}
 
     def __init__(self, key, config):
+        key = (key or "").strip().strip("\"'")
         self.key, self.cache, self.exhausted, self.calls, self.reason, self.answered = key, {}, False, 0, None, False
         try:
             self.config = json.loads(config or "{}")
@@ -174,6 +175,8 @@ class Psa:
         except (ValueError, AttributeError, TypeError):
             ready = False
         print(f"PSA: chiave {'presente' if key else 'assente'}, configurazione {'valida' if ready else 'incompleta' if config else 'assente'}")
+        if re.search(r"\s|:", key):
+            print("PSA: la chiave contiene spazi o testo in piu'")
         if not key or not ready:
             self.stop("PSA non è ancora collegato: conferma i seriali a mano" if not key
                       else "PSA: il secret PSA_CONFIG manca o è incompleto")
