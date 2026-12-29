@@ -236,6 +236,10 @@ function cardView(id, c) {
     el('p', { className: 'msg' }, 'Cerca anche su ', link('Cardmarket', `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${q}`), ', ', link('Vinted', `https://www.vinted.it/catalog?search_text=${q}%20PSA%2010`),
       c.page ? [' o apri lo ', link('storico vendite', c.page)] : null, '.'));
 }
+function ctWhy(s) {
+  const w = ['altra lingua', 'altra variante', 'venditore senza garanzie', 'prezzo non conveniente'].filter((k) => s[k]).map((k) => `${k} ${s[k]}`);
+  return w.length ? ` Scartate: ${w.join(', ')}.` : '';
+}
 function sourceText(on) {
   const off = ['CardTrader', 'eBay'].filter((x) => !on.includes(x));
   return `${on.length ? `Cercato in automatico su ${on.join(' e ')}.` : 'Nessun sito di vendita collegato: le offerte non vengono ancora cercate.'}${off.length ? ` Da collegare: ${off.join(' e ')}.` : ''} Cardmarket non permette la ricerca automatica.`;
@@ -261,7 +265,7 @@ function targetView(id) {
       rest.length ? el('details', { className: 'card', open: S.openCards.includes(`${id}/rest`), ontoggle: (e) => { if (e.target === e.currentTarget) toggle('openCards', `${id}/rest`, e.target.open); } },
         el('summary', {}, el('span', { className: 'chev' }), el('div', { className: 'who' }, el('h3', {}, 'Carte di valore senza occasioni'), el('p', {}, `${rest.length}, da cercare a mano`))),
         rest.map((c) => cardView(id, c))) : null,
-      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna offerta almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.` : ''}`) : null,
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, `Nessuna offerta almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
       hidden ? el('p', { className: 'msg' }, `${hidden} ${hidden === 1 ? 'offerta scartata' : 'offerte scartate'} perché il seriale non torna.`) : null));
 }
 function drawToggle() { $('toggle-all').textContent = S.targets.every((i) => S.closed.includes(i)) ? 'Apri tutti' : 'Chiudi tutti'; }

@@ -310,27 +310,31 @@ class CardTrader:
                     seen["gradate"] += 1
                     d = p.get("description") or ""
                     seen["psa10"] += bool(PSA10.search(d))
-                l = ct_listing(p, bp, card, rates)
+                l = ct_listing(p, bp, card, rates, seen)
                 if l:
                     out.append(l)
         return out
 
 
-def ct_listing(p, bp, card, rates):
+def ct_listing(p, bp, card, rates, why=None):
     """Solo PSA 10 della stessa lingua e variante, da venditori professionali o ammessi a CardTrader Zero."""
+    why = Counter() if why is None else why
     text = f"{p.get('description') or ''} {p['graded'] if isinstance(p.get('graded'), str) else ''}"
     if not p.get("graded") or not PSA10.search(text) or OTHER_GRADE.search(text) or EXCLUDE.search(text) or (p.get("bundle_size") or 1) > 1:
         return None
     props, name = p.get("properties_hash") or {}, card["name"].lower()
     lang = next((str(v).lower() for k, v in props.items() if k.endswith("language")), None)
     if lang not in (("jp", "ja") if "japan" in norm(card["set"]) else ("en",)):
+        why["altra lingua"] += 1
         return None
     for key, tag in (("first_edition", "1st edition"), ("reverse", "reverse holo")):
         if any(key in k and bool(v) != (tag in name) for k, v in props.items()):
+            why["altra variante"] += 1
             return None
     u, price = p.get("user") or {}, p.get("price") or {}
     pro = str(u.get("user_type") or "").startswith("pro")
     if not (pro or u.get("can_sell_via_hub")) or price.get("currency") not in rates:
+        why["venditore senza garanzie"] += 1
         return None
     m = re.search(r"(?<!\d)\d{7,9}(?!\d)", text)
     return {"platform": "CardTrader", "title": p.get("name_en") or card["name"], "url": f"https://www.cardtrader.com/it/cards/{bp}", "image": None,
@@ -530,7 +534,11 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                               "feedback_n": None, "status": "unchecked", "note": None, "cert": None, "sure": True, "tip": True}]
             if ct:
                 try:
-                    offers = [o for o in ct.offers(c, p.get("tcgplayer_id"), rates) if is_deal(o["price_eur"], v["median_eur"], opt)]
+                    every = ct.offers(c, p.get("tcgplayer_id"), rates)
+                    offers = [o for o in every if is_deal(o["price_eur"], v["median_eur"], opt)]
+                    ct.seen["prezzo non conveniente"] += len(every) - len(offers)
+                    for o in every:
+                        print(f"  {c['name']} | {c['set']}: {o['price_eur']} EUR, valore {v['median_eur']} ({o['price_eur'] / v['median_eur'] - 1:+.0%})")
                     if offers and v.get("days"):
                         v = in_eur(pi.value(c["id"]), rates) or v
                     for o in offers:
@@ -637,7 +645,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
     before = Counter(ct.seen) if ct else Counter()
     extra = leads(pi, name, opt, rates, warnings, ct, psa)
     if ct:
-        stats["ct"] = {k: ct.seen[k] - before[k] for k in ("offerte", "gradate", "psa10")}
+        stats["ct"] = {k: ct.seen[k] - before[k] for k in ("offerte", "gradate", "psa10", "altra lingua", "altra variante", "venditore senza garanzie", "prezzo non conveniente")}
     for c in extra:
         if c["id"] in cards:
             old = cards[c["id"]]
