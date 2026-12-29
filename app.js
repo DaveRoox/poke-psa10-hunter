@@ -10,7 +10,7 @@ const API = `https://api.github.com/repos/${REPO.owner}/${REPO.name}`;
 const KEY = 'psa10-hunter';
 
 // ---------- stato locale ----------
-const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], sets: {}, settings: { ...DEFAULTS }, token: '' });
+const blank = () => ({ v: 2, chf: 0.93, targets: [], results: {}, pending: {}, closed: [], openCards: [], strict: false, confirmed: [], sets: {}, langs: {}, settings: { ...DEFAULTS }, token: '' });
 let S = blank();
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -207,21 +207,28 @@ function listing(id, c, l) {
       l.cert ? el('p', {}, link(`Seriale ${l.cert} su PSA`, `https://www.psacard.com/cert/${encodeURIComponent(l.cert)}`)) : null,
       l.cert && (l.byMe || l.status === 'unchecked') ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: Boolean(l.byMe), onchange: (e) => { toggle('confirmed', ref(l), e.target.checked); render(); } }), 'Su PSA è questa carta, voto 10, come in foto') : null));
 }
+const noPicture = () => el('span', { className: 'thumb none' }, 'Senza immagine');
+// Tutte le fonti del progetto, anche quando non concordano: PokeInvest dà il valore, i mercati il prezzo più basso richiesto.
+function sources(c) {
+  const ask = (name) => (!(c.asks && name in c.asks) ? `${name}: non collegato` : c.asks[name] == null ? `${name}: nessuna offerta` : `${name}: in vendita da ${eur(c.asks[name])}`);
+  return `(PokeInvest: ${eur(c.value.median_eur)}; ${ask('CardTrader')}; ${ask('eBay')}; PSA: solo seriali, nessun prezzo)`;
+}
 function cardView(id, c) {
   const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
   const v = c.value, q = encodeURIComponent(`${name.replace(/\[.*?\]/g, '').trim()} ${num || ''}`.trim());
   const thumb = safeUrl(c.image) || safeUrl(c.ls.find((l) => l.image)?.image);
-  const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, b));
-  return el('details', { className: 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
-    el('summary', {}, el('span', { className: 'chev' }), thumb ? el('img', { className: 'thumb', src: thumb, alt: `Carta ${name}`, loading: 'lazy', onerror: (e) => e.target.remove() }) : null,
+  const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, ...[b].flat()));
+  return el('details', { className: c.ls.length ? 'card deal' : 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
+    el('summary', {}, el('span', { className: 'chev' }), thumb ? el('img', { className: 'thumb', src: thumb, alt: `Carta ${name}`, loading: 'lazy', onerror: (e) => e.target.replaceWith(noPicture()) }) : noPicture(),
       el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, c.ls.length ? `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}` : 'nessuna offerta conveniente'].filter(Boolean).join(' · '))),
       el('div', { className: 'gain' }, !c.ls.length ? [el('b', {}, eur(c.value.median_eur)), el('small', {}, 'valore')] : [el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine')])),
     el('dl', { className: 'facts' },
-      v ? fact('Valore PSA 10', eur(v.median_eur)) : fact('Valore PSA 10', 'nessuna vendita recente'),
+      v ? fact('Valore PSA 10', [el('b', {}, eur(v.median_eur)), ` ${sources(c)}`]) : fact('Valore PSA 10', 'nessuna vendita recente'),
       v ? fact('Intervallo', `${eur(v.low_eur)} – ${eur(v.high_eur)}`) : null,
       v ? fact('Vendite', v.from ? `${v.n}, ${day(v.from)} – ${day(v.to)}` : `${v.n}${v.days ? ` in ${v.days} giorni` : ''}`) : null,
+      v?.sources?.length ? fact('Dove', v.sources.map(([k, n]) => `${k} ${n}`).join(', ')) : null,
       c.pop10 != null ? fact('Popolazione PSA', c.pop10.toLocaleString('it-IT')) : null),
-    v?.days > 90 ? el('p', { className: 'msg warn' }, 'Nessuna vendita sufficiente negli ultimi 90 giorni: il valore si basa su vendite più vecchie.') : null,
+    v?.old || v?.days > 90 ? el('p', { className: 'msg warn' }, 'Nessuna vendita negli ultimi 90 giorni: il valore si basa su vendite più vecchie.') : null,
     v && v.n < 5 ? el('p', { className: 'msg warn' }, 'Poche vendite: il valore è poco affidabile.') : null,
     v && c.listings.some((l) => !l.sure) ? el('p', { className: 'msg warn' }, 'Abbinamento incerto: controlla set e variante.') : null,
     c.ls.map((l) => listing(id, c, l)),
@@ -232,16 +239,20 @@ function ctWhy(s) {
   const w = ['altra lingua', 'altra variante', 'venditore senza garanzie', 'prezzo non conveniente'].filter((k) => s[k]).map((k) => `${k} ${s[k]}`);
   return w.length ? ` Scartate: ${w.join(', ')}.` : '';
 }
+// La lingua si ricava dal nome dell'espansione: senza indicazione la carta è inglese.
+const LANGS = { japanese: 'Giapponese', chinese: 'Cinese', korean: 'Coreano', german: 'Tedesco', french: 'Francese', italian: 'Italiano', spanish: 'Spagnolo' };
+const lang = (c) => LANGS[(c.set || '').toLowerCase().split(' ').find((w) => LANGS[w])] || 'Inglese';
 function sourceText(on) {
   const off = ['CardTrader', 'eBay'].filter((x) => !on.includes(x));
   return `${on.length ? `Cercato in automatico su ${on.join(' e ')}.` : 'Nessun sito di vendita collegato: le offerte non vengono ancora cercate.'}${off.length ? ` Da collegare: ${off.join(' e ')}.` : ''} Cardmarket non permette la ricerca automatica.`;
 }
 function targetView(id) {
   const r = S.results[id], p = S.pending[id], every = view(id).filter((c) => c.ls.length || c.value?.median_eur >= S.settings.min_value);
-  const count = {};
-  for (const c of every) if (c.set) count[c.set] = (count[c.set] || 0) + 1;
+  const langs = [...new Set(every.map(lang))].sort(), only = langs.includes(S.langs[id]) ? S.langs[id] : '';
+  const inLang = every.filter((c) => !only || lang(c) === only), count = {};
+  for (const c of inLang) if (c.set) count[c.set] = (count[c.set] || 0) + 1;
   const sets = Object.keys(count).sort((a, b) => a.localeCompare(b, 'it')), set = count[S.sets[id]] ? S.sets[id] : '';
-  const all = every.filter((c) => !set || c.set === set), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length), deals = every.filter((c) => c.ls.length);
+  const all = inLang.filter((c) => !set || c.set === set), cards = all.filter((c) => c.ls.length), rest = all.filter((c) => !c.ls.length), deals = every.filter((c) => c.ls.length);
   const hidden = cardsOf(id).flatMap((c) => c.listings).filter((l) => ['mismatch', 'missing'].includes(l.status)).length;
   const sub = p ? 'Ricerca in corso, di solito qualche minuto' : r?.scanned_at ? `${deals.length} ${deals.length === 1 ? 'occasione' : 'occasioni'} · ${when(r.scanned_at)}` : 'Mai cercato';
   const best = deals[0]?.best;
@@ -252,13 +263,15 @@ function targetView(id) {
       el('div', { className: 'row' },
         el('button', { className: 'primary', disabled: Boolean(p), onclick: () => scan([id]) }, p ? 'Ricerca in corso…' : 'Aggiorna'),
         el('button', { className: 'link', onclick: () => removeTarget(id) }, 'Rimuovi')),
+      langs.length > 1 ? el('label', { className: 'setpick' }, 'Lingua', el('select', { onchange: (e) => { S.langs[id] = e.target.value; save(); render(); $('targets').querySelector(`[data-lang="${id}"]`)?.focus(); }, 'data-lang': String(id) },
+        el('option', { value: '' }, `Tutte (${every.length})`), langs.map((x) => el('option', { value: x, selected: x === only }, `${x} (${every.filter((c) => lang(c) === x).length})`)))) : null,
       sets.length > 1 ? el('label', { className: 'setpick' }, 'Espansione', el('select', { onchange: (e) => { S.sets[id] = e.target.value; save(); render(); $('targets').querySelector(`[data-set="${id}"]`)?.focus(); }, 'data-set': String(id) },
-        el('option', { value: '' }, `Tutte (${every.length})`), sets.map((x) => el('option', { value: x, selected: x === set }, `${x} (${count[x]})`)))) : null,
+        el('option', { value: '' }, `Tutte (${inLang.length})`), sets.map((x) => el('option', { value: x, selected: x === set }, `${x} (${count[x]})`)))) : null,
       r?.error ? el('p', { className: 'msg bad' }, r.error, '. ', r.log ? link('Apri il log', r.log) : null) : null,
       (r?.warnings || []).map((w) => el('p', { className: 'msg warn' }, w)),
       r?.scanned_at ? el('p', { className: 'msg' }, sourceText(r.sources || [])) : null,
       cards.map((c) => cardView(id, c)),
-      r?.cards && !cards.length ? el('p', { className: 'msg' }, set && deals.length ? `Nessuna occasione in ${set}. In altre espansioni: ${deals.length}.` : `Nessuna occasione ora: servono offerte almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
+      r?.cards && !cards.length ? el('p', { className: 'msg' }, (set || only) && deals.length ? `Nessuna occasione con questi filtri. In tutto il Pokémon: ${deals.length}.` : `Nessuna occasione ora: servono offerte almeno il ${S.settings.min_discount}% sotto il valore, su carte da ${eur(S.settings.min_value)} in su.${r.sources?.includes('eBay') ? ` Annunci eBay trovati: ${r.stats.found}, con venditore affidabile: ${r.stats.passed}, abbinati a una carta: ${r.stats.matched}.` : ''}${r.stats?.ct ? ` Su CardTrader: ${r.stats.ct.gradate} carte gradate in vendita, di cui ${r.stats.ct.psa10} PSA 10.${ctWhy(r.stats.ct)}` : ''}`) : null,
       rest.length ? el('details', { className: 'card', open: S.openCards.includes(`${id}/rest`), ontoggle: (e) => { if (e.target === e.currentTarget) toggle('openCards', `${id}/rest`, e.target.open); } },
         el('summary', {}, el('span', { className: 'chev' }), el('div', { className: 'who' }, el('h3', {}, 'Altre carte controllate'), el('p', {}, `${rest.length}, nessuna offerta conveniente ora`))),
         rest.map((c) => cardView(id, c))) : null,
@@ -276,7 +289,7 @@ function render() {
 function removeTarget(id) {
   if (!confirm(`Rimuovere ${label(id)} e i suoi risultati?`)) return;
   S.targets = S.targets.filter((x) => x !== id);
-  delete S.results[id]; delete S.sets[id]; delete S.pending[id]; save(); render();
+  delete S.results[id]; delete S.sets[id]; delete S.langs[id]; delete S.pending[id]; save(); render();
 }
 
 // ---------- finestre ----------

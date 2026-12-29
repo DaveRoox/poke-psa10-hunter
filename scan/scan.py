@@ -231,20 +231,8 @@ class PokeInvest:
     BASE = "https://www.pokeinvest.io/api/"
 
     def __init__(self, key, saved=None):
-        self.h, self._s, self._v = ({"X-API-Key": key} if key else {}), {}, {}
+        self.h, self._s = ({"X-API-Key": key} if key else {}), {}
         self.saved, self.calls = saved if saved is not None else {}, 0
-
-    def prices(self, cid):
-        """Valori e identificativi, riusati per 7 giorni per non consumare le richieste mensili."""
-        old = self.saved.get(cid)
-        if old and time.time() - old["t"] < 7 * 86400:
-            return old["p"]
-        r = http(f"{self.BASE}prices/{cid}", self.h)
-        self.calls += 1
-        p = {"tcgplayer_id": r.get("tcgplayer_id"), "population": r.get("population"), "best_live_listing": r.get("best_live_listing"),
-             "graded": [g for g in r.get("graded") or [] if g.get("grader") == "PSA"]}
-        self.saved[cid] = {"t": time.time(), "p": p}
-        return p
 
     def search(self, q):
         if q not in self._s:
@@ -257,19 +245,33 @@ class PokeInvest:
                 self._s[q] = http(url, self.h).get("cards", [])
         return self._s[q]
 
-    def value(self, cid):
-        """Ultime 100 vendite PSA 10 oppure ultimi 90 giorni, il limite che arriva prima.
+    def value(self, cid, days=14):
+        """Ultime 100 vendite PSA 10 oppure ultimi 90 giorni, il limite che arriva prima. Se non ce ne sono,
+        le ultime vendite disponibili (old). Riusato per `days` giorni, per non consumare le richieste mensili.
         Salva solo statistiche: l'elenco delle vendite non e' ridistribuibile."""
-        if cid not in self._v:
-            r = http(f"{self.BASE}sales/{cid}?grade=PSA+10&days=90&limit=100", self.h)
-            rows = [s for s in r.get("sales", []) if not s.get("outlier") and s.get("price_usd")
-                    and s.get("status") != "held"]
-            p = [s["price_usd"] for s in rows]
-            d = sorted(s["date"][:10] for s in rows if s.get("date"))
-            self._v[cid] = {"tcg": r.get("tcgplayer_id"), "n": len(p), "median_usd": statistics.median(p) if p else None,
-                            "low_usd": min(p, default=None), "high_usd": max(p, default=None),
-                            "from": d[0] if d else None, "to": d[-1] if d else None}
-        return self._v[cid]
+        kept = self.saved.get(cid) or {}
+        if "v" in kept and time.time() - kept["t"] < days * 86400:
+            return kept["v"]
+        v = self.sales(cid, "&days=90")
+        if not v["n"]:
+            v = {**self.sales(cid, ""), "tcg": v["tcg"], "old": True}
+        self.saved[cid] = {"t": time.time(), "v": v}
+        return v
+
+    def sales(self, cid, window):
+        r = http(f"{self.BASE}sales/{cid}?grade=PSA+10{window}&limit=100", self.h)
+        self.calls += 1
+        rows = [s for s in r.get("sales", []) if not s.get("outlier") and s.get("price_usd") and s.get("status") != "held"]
+        p, d = [s["price_usd"] for s in rows], sorted(s["date"][:10] for s in rows if s.get("date"))
+        return {"tcg": r.get("tcgplayer_id"), "n": len(p), "median_usd": statistics.median(p) if p else None,
+                "low_usd": min(p, default=None), "high_usd": max(p, default=None), "from": d[0] if d else None, "to": d[-1] if d else None,
+                "sources": Counter(source_name(s.get("platform")) for s in rows).most_common()}
+
+
+def source_name(p):
+    p = str(p or "").strip()
+    known = {"ebay": "eBay", "tcgplayer": "TCGplayer", "goldin": "Goldin", "pwcc": "PWCC", "fanatics": "Fanatics Collect", "fanaticscollect": "Fanatics Collect"}
+    return known.get(re.sub(r"[^a-z]", "", p.lower()), p[:30].capitalize() or "altra fonte")
 
 
 class CardTrader:
@@ -279,10 +281,11 @@ class CardTrader:
     def __init__(self, token, path):
         self.h, self.seen = {"Authorization": "Bearer " + token}, Counter()
         try:
-            self.index = json.load(open(path))
+            data = json.load(open(path))
         except (OSError, ValueError):
-            self.index = self.build()
-            json.dump(self.index, open(path, "w"))
+            data = self.build()
+            json.dump(data, open(path, "w"))
+        self.index, self.pictures = data["tcg"], data["pictures"]
 
     def get(self, path):
         time.sleep(.12)
@@ -291,17 +294,31 @@ class CardTrader:
     def build(self):
         rows = lambda r: r.get("array", []) if isinstance(r, dict) else r or []
         game = next(g["id"] for g in rows(self.get("games")) if "pokemon" in norm(f"{g.get('name')} {g.get('display_name')}"))
-        out, sets = {}, [e for e in rows(self.get("expansions")) if e["game_id"] == game]
+        out, pictures, sets = {}, {}, [e for e in rows(self.get("expansions")) if e["game_id"] == game]
         for e in sets:
             try:
                 for b in rows(self.get(f"blueprints/export?expansion_id={e['id']}")):
                     if b.get("tcg_player_id"):
                         out.setdefault(str(b["tcg_player_id"]), []).append(b["id"])
+                    if b.get("image_url"):
+                        num = (b.get("fixed_properties") or {}).get("collector_number") or b.get("version") or ""
+                        pictures.setdefault(set_key(e["name"]), []).append([norm(b["name"]), norm_num(num), b["image_url"]])
             except ApiError as err:
                 if err.status in (401, 403, 429):
                     raise
         print(f"CardTrader: indice di {len(out)} carte da {len(sets)} espansioni")
-        return out
+        return {"tcg": out, "pictures": pictures}
+
+    def picture(self, card):
+        """Immagine per le carte senza id TCGplayer: stesso set e stesso nome, solo se il risultato e' univoco."""
+        name = norm(re.sub(r"\[.*?\]|#\S+", " ", card["name"]))
+        same = [x for x in self.pictures.get(set_key(card["set"]), []) if x[0] == name or x[0].startswith(name + " ")]
+        exact = [x for x in same if x[1] and x[1] == norm_num(card.get("number"))]
+        urls = {x[2] for x in exact or same}
+        if len(urls) != 1:
+            return None
+        url = urllib.parse.urljoin("https://www.cardtrader.com/", urls.pop())
+        return url if re.match(r"https://([a-z0-9-]+\.)?cardtrader\.com/", url) else None
 
     def offers(self, card, tcg, rates):
         out, seen = [], self.seen
@@ -318,6 +335,10 @@ class CardTrader:
                 if l:
                     out.append(l)
         return out
+
+
+def set_key(name):
+    return " ".join(sorted(set(toks(name)) - {"pokemon", "japanese", "the", "of", "and", "set"}))
 
 
 def ct_listing(p, bp, card, rates, why=None):
@@ -471,12 +492,23 @@ def find_card(pi, name, title, cert=None):
 def in_eur(v, rates):
     if not v or not v["median_usd"]:
         return None
-    return {k: v[k] for k in ("n", "from", "to")} | {
+    return {k: v.get(k) for k in ("n", "from", "to", "sources", "old")} | {
         k + "_eur": round(v[k + "_usd"] / rates["USD"], 2) for k in ("median", "low", "high")}
 
 
 def preview(tcg):
     return f"https://tcgplayer-cdn.tcgplayer.com/product/{tcg}_in_400x400.jpg" if str(tcg or "").isdigit() else None
+
+
+def sibling_picture(pi, card):
+    """Stessa carta in un'altra stampa (1st Edition, Glossy...): stesso set, numero e nome, quindi stesso disegno."""
+    base = lambda c: norm(re.sub(r"\[.*?\]|#\S+", " ", c["name"]))
+    for c in {c["id"]: c for found in pi._s.values() for c in found}.values():
+        if c["id"] != card["id"] and c["set"] == card["set"] and c["number"] == card["number"] and base(c) == base(card):
+            url = preview(pi.value(c["id"], days=60)["tcg"])
+            if url:
+                return url
+    return None
 
 
 def is_deal(cost, value, opt):
@@ -517,34 +549,20 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                         and (c.get("psa_10_usd") or 0) / rates["USD"] >= opt["min_value"]):
                     pool[c["id"]] = c
         for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:40]:
-            p = pi.prices(c["id"])
-            g = next((g for g in p.get("graded") or [] if g.get("grader") == "PSA" and str(g.get("grade")).replace("PSA ", "") in ("10", "10.0")), None)
-            if not g or not g.get("median_usd"):
+            raw = pi.value(c["id"])
+            v, found, asks = in_eur(raw, rates), [], {}
+            if not v or v["median_eur"] < opt["min_value"]:
                 continue
-            v = {"n": g.get("sales"), "days": g.get("window_days"), "from": None, "to": None,
-                 "median_eur": round(g["median_usd"] / rates["USD"], 2), "low_eur": round((g.get("low_usd") or g["median_usd"]) / rates["USD"], 2),
-                 "high_eur": round((g.get("high_usd") or g["median_usd"]) / rates["USD"], 2)}
-            live, found = p.get("best_live_listing"), []
-            if live:
-                print(f"  {c['name']}: offerta {live.get('grade')} a {live.get('total_usd')} USD, valore PSA 10 {g['median_usd']}")
-            if live and live.get("total_usd") and re.fullmatch(r"(PSA )?10(\.0)?", str(live.get("grade"))):
-                cost = round(live["total_usd"] / rates["USD"], 2)
-                if is_deal(cost, v["median_eur"], opt):
-                    v = in_eur(pi.value(c["id"]), rates) or v
-                if is_deal(cost, v["median_eur"], opt):
-                    host = (urllib.parse.urlparse(live.get("url") or "").hostname or "").removeprefix("www.")
-                    found = [{"platform": "eBay" if host.startswith("ebay.") else host, "title": c["name"], "url": live["url"],
-                              "image": None, "price_eur": cost, "ship_eur": 0, "country": None, "seller": None, "feedback_pct": None,
-                              "feedback_n": None, "status": "unchecked", "note": None, "cert": None, "sure": True, "tip": True}]
             if ct:
                 try:
-                    every = ct.offers(c, p.get("tcgplayer_id"), rates)
+                    every = ct.offers(c, raw["tcg"], rates)
+                    asks["CardTrader"] = min((o["price_eur"] for o in every), default=None)
                     offers = [o for o in every if is_deal(o["price_eur"], v["median_eur"], opt)]
                     ct.seen["prezzo non conveniente"] += len(every) - len(offers)
                     for o in every:
                         print(f"  {c['name']} | {c['set']}: {o['price_eur']} EUR, valore {v['median_eur']} ({o['price_eur'] / v['median_eur'] - 1:+.0%})")
-                    if offers and v.get("days"):
-                        v = in_eur(pi.value(c["id"]), rates) or v
+                    if offers:
+                        v = in_eur(pi.value(c["id"], days=1), rates) or v
                     for o in offers:
                         if is_deal(o["price_eur"], v["median_eur"], opt):
                             k = check_declared(psa, name, o)
@@ -554,8 +572,8 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                 except ApiError as e:
                     warnings.append("CardTrader: " + ("token non valido, controlla CARDTRADER_TOKEN" if e.status in (401, 403) else f"ricerca non riuscita (HTTP {e.status})"))
                     ct = None
-            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "image": preview(p.get("tcgplayer_id")), "value": v,
-                        "pop10": (p.get("population") or {}).get("psa_10"), "listings": found, "lead": True})
+            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "image": preview(raw["tcg"]) or sibling_picture(pi, c) or (ct.picture(c) if ct else None), "value": v, "asks": asks,
+                        "listings": found, "lead": True})
     except ApiError as e:
         warnings.append("PokeInvest: dati non disponibili" + (" (chiave non valida o limite esaurito)" if e.status in (401, 403, 429) else f" (HTTP {e.status})"))
     print(f"{name}: carte sopra soglia {len(pool)}, controllate {len(out)}, segnalazioni {sum(len(c['listings']) for c in out)}")
@@ -587,6 +605,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
             l["_gain"] = c["psa_10_usd"] / rates["USD"] - l["price_eur"] - (l["ship_eur"] or 0)
             cand.append(l)
     stats["matched"] = len(cand)
+    ebay_asks = [(l["_card"]["id"], l["price_eur"]) for l in cand]
     cand.sort(key=lambda l: -l["_gain"])
     deals = [l for l in cand if is_deal(l["price_eur"] + (l["ship_eur"] or 0), l["_card"]["psa_10_usd"] / rates["USD"], opt)]
     stats["deals"] = len(deals)
@@ -644,17 +663,21 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
             image = preview((value or {}).get("tcg"))
             value = in_eur(value, rates)
             cards[cid] = {"id": cid, "name": c["name"] if c else l["title"], "set": c["set"] if c else "",
-                          "page": c["page_url"] if c else None, "image": image, "value": value, "pop10": None, "listings": []}
+                          "page": c["page_url"] if c else None, "image": image, "value": value, "listings": []}
         cards[cid]["listings"].append(l)
     before = Counter(ct.seen) if ct else Counter()
     extra = leads(pi, name, opt, rates, warnings, ct, psa)
+    if ebay:
+        for c in extra:
+            c["asks"]["eBay"] = min((p for cid, p in ebay_asks if cid == c["id"]), default=None)
     if ct:
         stats["ct"] = {k: ct.seen[k] - before[k] for k in ("offerte", "gradate", "psa10", "altra lingua", "altra variante", "venditore senza garanzie", "prezzo non conveniente")}
     for c in extra:
         if c["id"] in cards:
             old = cards[c["id"]]
             old["listings"] += c["listings"]
-            old["value"], old["pop10"] = old["value"] or c["value"], c["pop10"]
+            old["asks"] = c["asks"]
+            old["value"], old["image"] = old["value"] or c["value"], old["image"] or c["image"]
         else:
             cards[c["id"]] = c
     if psa.reason and any(l.get("cert") and l["status"] == "unchecked" for c in cards.values() for l in c["listings"]):

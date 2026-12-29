@@ -88,10 +88,9 @@ def test_scan_end_to_end(monkeypatch):
         def search(self, *a): return [it(1, "a", 1100), it(2, "b", 1650), it(3, "c", 9000), it(4, "d", 1200)]
         def item(self, i, *a): return {"image": {"imageUrl": f"https://i.ebayimg.com/{i.split('|')[1]}/s-l225.jpg"}}
     class P:
+        _s = {}
         def search(self, q): return UMB
-        def prices(self, i): return {}
-        def prices(self, i): return {}
-        def value(self, i): return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
+        def value(self, i, days=14): return {"tcg": 246723, "sources": [["eBay", 57]], "n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
     nums = {"1": "11111111", "2": "55555555", "4": "11111111"}
     monkeypatch.setattr(S, "photo_certs", lambda u: ([nums[u[0].split("/")[3]]], []))
     k = {"id": "pi_12081", "name": "Umbreon VMAX #215", "set": "Evolving Skies", "page": None}
@@ -101,7 +100,8 @@ def test_scan_end_to_end(monkeypatch):
            {"url": "https://www.cardmarket.com/z", "price": 900, "seller": "z", "cert": "66666666"}]
     psa = FakePsa({"11111111": OK, "66666666": OK, "77777777": {**OK, "CardNumber": "95"}})
     r = S.scan(197, "Umbreon", {**S.options("{}"), "markets": ["EBAY_IT"]}, man, E(), psa, P(), {"EUR": 1, "USD": 1.1})
-    assert r["stats"] == {"found": 4, "passed": 4, "matched": 4, "deals": 3} and len(r["cards"]) == 1
+    assert r["stats"] == {"found": 4, "passed": 4, "matched": 4, "deals": 3} and [len(c["listings"]) for c in r["cards"]] == [5, 0]
+    assert r["cards"][0]["asks"] == {"eBay": 1000} and r["cards"][1]["asks"] == {"eBay": None}
     ls = {l["url"]: l["status"] for l in r["cards"][0]["listings"]}
     assert ls == {"https://www.ebay.it/itm/1": "mismatch", "https://www.ebay.it/itm/4": "mismatch",  # stesso seriale, due venditori
                   "https://www.ebay.it/itm/2": "missing", "https://www.cardmarket.com/x": "verified",
@@ -117,18 +117,14 @@ def test_sales_window(monkeypatch):
     assert "days=90" in seen[0] and "limit=100" in seen[0] and v["n"] == 2 and v["median_usd"] == 15
 
 def test_scan_without_ebay():
-    asked = []
+    val = {"evs": 3300, "tas": 440, "dear": None}
     class P:
+        _s = {}
         def search(self, q): return UMB + [card("dear", "Umbreon #86", "86", "Undaunted", 66000), card("cheap", "Umbreon #1", "1", "Neo", 90), card("x", "Espeon #1", "1", "Neo", 900)]
-        def prices(self, i):
-            m = {"evs": 3300, "tas": 440, "dear": 66000}[i]
-            live = {"evs": ("PSA 10", 2200), "tas": ("PSA 10", 420), "dear": ("PSA 9", 9000)}[i]
-            return {"graded": [{"grader": "PSA", "grade": "10", "median_usd": m, "low_usd": m, "high_usd": m, "sales": 5, "window_days": 90}], "population": {"psa_10": 7},
-                    "best_live_listing": {"grade": live[0], "total_usd": live[1], "url": "https://www.ebay.com/itm/1", "pct_under_median": 1}}
-        def value(self, i): asked.append(i); return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
+        def value(self, i, days=14): return {"tcg": 7, "n": 3, "median_usd": val[i], "low_usd": val[i], "high_usd": val[i], "sources": [["Goldin", 3]]}
     r = S.scan(197, "Umbreon", S.options("{}"), [], None, FakePsa({}), P(), {"EUR": 1, "USD": 1.1})
-    got = {c["id"]: [(l["platform"], l["price_eur"], l["tip"]) for l in c["listings"]] for c in r["cards"]}
-    assert got == {"dear": [], "evs": [("eBay", 2000, True)], "tas": []} and asked == ["evs"]  # sconto troppo piccolo o voto diverso: scartate
+    assert r["sources"] == [] and [(c["id"], c["value"]["median_eur"], c["asks"]) for c in r["cards"]] == [("evs", 3000, {}), ("tas", 400, {})]
+    assert r["cards"][0]["value"]["sources"] == [["Goldin", 3]] and r["cards"][0]["image"].endswith("/7_in_400x400.jpg")
 
 def test_deal():
     o = S.options("{}")
@@ -183,21 +179,36 @@ def test_scan_with_cardtrader(tmp_path, monkeypatch):
         return {"9": [ct(), ct(price={"cents": 320000, "currency": "USD"}), ct(description="PSA 10", price={"cents": 120000, "currency": "EUR"})]}
     monkeypatch.setattr(S, "http", fake); monkeypatch.setattr(S.time, "sleep", lambda x: None)
     class P:
+        _s = {}
         def search(self, q): return UMB[:1]
-        def prices(self, i): return {"tcgplayer_id": 246723, "graded": [{"grader": "PSA", "grade": "10", "median_usd": 3300, "sales": 9, "window_days": 14}]}
-        def value(self, i): return {"n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
+        def value(self, i, days=14): return {"tcg": 246723, "sources": [["eBay", 57]], "n": 57, "median_usd": 3300, "low_usd": 2900, "high_usd": 3700, "from": "2026-10-01", "to": "2026-12-20"}
     f = str(tmp_path / "i.json"); t = S.CardTrader("t", f); n = len(seen); S.CardTrader("t", f)
     assert len(seen) == n and t.index == {"246723": [9]} and not any("expansion_id=8" in u for u in seen)
     r = S.scan(197, "Umbreon", S.options("{}"), [], None, FakePsa({"65821932": OK}), P(), {"EUR": 1, "USD": 1.1}, t)
     assert r["sources"] == ["CardTrader"] and r["cards"][0]["value"]["n"] == 57
     assert [(l["price_eur"], l["status"]) for l in r["cards"][0]["listings"]] == [(1000, "verified"), (1200, "unchecked")]
 
-def test_prices_are_reused(monkeypatch):
+def test_values_are_reused(monkeypatch):
     n = []
-    monkeypatch.setattr(S, "http", lambda u, h=None: n.append(u) or {"tcgplayer_id": 1, "graded": [{"grader": "PSA", "grade": "10"}, {"grader": "CGC"}]})
-    saved = {"old": {"t": 0, "p": {}}}
-    p = S.PokeInvest("k", saved); p.prices("a"); p.prices("a"); p.prices("old")
-    assert len(n) == 2 == p.calls and len(saved["a"]["p"]["graded"]) == 1
+    sale = {"price_usd": 10, "date": "2026-12-01", "platform": "ebay"}
+    def fake(u, h=None):
+        n.append(u)
+        return {"tcgplayer_id": 1, "sales": [] if "old" in u and "days=90" in u else [sale, {**sale, "platform": "Goldin"}, {**sale, "platform": "eBay"}]}
+    monkeypatch.setattr(S, "http", fake)
+    p = S.PokeInvest("k", {"b": {"t": 0, "p": {}}})
+    v = p.value("a"); p.value("a"); p.value("b"); o = p.value("old")
+    assert len(n) == 4 == p.calls and v["sources"] == [("eBay", 2), ("Goldin", 1)] and o["old"] and o["n"] == 3 and "old" not in v
+
+def test_pictures():
+    t = S.CardTrader.__new__(S.CardTrader)
+    t.pictures = {S.set_key("Miracle Crystal"): [["celebi", "4", "/uploads/a.jpg"], ["celebi", "9", "/uploads/b.jpg"], ["mew", "", "https://evil.test/x.jpg"]]}
+    c = lambda n, num: {"id": "z", "name": n, "number": num, "set": "Japanese Miracle Crystal"}
+    assert t.picture(c("Celebi [Gold Star] #4", "4")) == "https://www.cardtrader.com/uploads/a.jpg"
+    assert t.picture(c("Celebi #7", "7")) is None and t.picture(c("Mew #1", "1")) is None and t.picture(c("Jirachi #6", "6")) is None
+    class P:
+        _s = {"q": [c("Mew [Glossy] #1", "1"), {**c("Mew #1", "1"), "id": "y"}]}
+        def value(self, i, days=0): return {"tcg": 55}
+    assert S.sibling_picture(P(), c("Mew [Glossy] #1", "1")).endswith("/55_in_400x400.jpg")
 
 def test_page_points_to_current_files():
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

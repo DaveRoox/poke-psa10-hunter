@@ -1,11 +1,11 @@
 :root {
   --bg: #eef1f0; --panel: #fbfcfc; --ink: #15211f; --soft: #52625f; --line: #cfd8d5;
-  --accent: #0b5f59; --on-accent: #fff; --good: #17693a; --bad: #a92a22; --warn: #7a5200; --wash: #e2ebe8;
+  --accent: #0b5f59; --on-accent: #fff; --good: #17693a; --bad: #a92a22; --warn: #7a5200; --wash: #e2ebe8; --deal: #ddf3e2;
   font: 16px/1.45 "Avenir Next", "Segoe UI", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #101716; --panel: #182220; --ink: #e8efed; --soft: #a3b3af; --line: #30403c;
-    --accent: #6fcabf; --on-accent: #08211e; --good: #7fd69e; --bad: #ff9c92; --warn: #eec063; --wash: #20302c; }
+    --accent: #6fcabf; --on-accent: #08211e; --good: #7fd69e; --bad: #ff9c92; --warn: #eec063; --wash: #20302c; --deal: #1b3a28; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); min-height: 100dvh; display: flex; flex-direction: column; }
@@ -53,8 +53,8 @@ details[open] > summary .chev { transform: rotate(45deg); }
 .who p { margin: 0; color: var(--soft); font-size: .88rem; }
 .body { padding: 0 14px 14px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.setpick { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: .92rem; font-weight: 600; }
-.setpick select { flex: 1; min-width: 0; font-weight: 400; font-size: 16px; }
+.setpick { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 10px; margin-bottom: 10px; font-size: .92rem; font-weight: 600; }
+.setpick select { min-width: 0; font-weight: 400; font-size: 16px; }
 .msg { font-size: .9rem; margin: 0 0 10px; color: var(--soft); }
 .msg.warn { color: var(--warn); } .msg.bad { color: var(--bad); }
 
@@ -63,6 +63,8 @@ details[open] > summary .chev { transform: rotate(45deg); }
 .card h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .thumb { width: 50px; height: 70px; object-fit: contain; border-radius: 4px; background: var(--wash); flex: none; transition: width .15s, height .15s; }
 .card[open] > summary .thumb { width: 118px; height: 165px; }
+.thumb.none { display: grid; place-items: center; font-size: .62rem; line-height: 1.2; text-align: center; color: var(--soft); }
+.card.deal { background: var(--deal); margin: 0 -14px; padding: 0 14px; }
 .gain { text-align: right; font-variant-numeric: tabular-nums; }
 .gain b { display: block; font-size: 1.05rem; white-space: nowrap; }
 .gain small { color: var(--soft); white-space: nowrap; }

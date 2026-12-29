@@ -22,7 +22,7 @@ jobs:
       - id: month
         run: echo "m=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
-        with: { path: ct-index.json, key: "ct-${{ steps.month.outputs.m }}" }
+        with: { path: ct-index.json, key: "ct2-${{ steps.month.outputs.m }}" }
       - uses: actions/cache@v4
         with: { path: prices.json, key: "prices-${{ github.run_id }}", restore-keys: prices- }
       - run: python scan/scan.py
