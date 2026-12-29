@@ -226,7 +226,7 @@ function sources(id, c, q) {
 }
 function cardView(id, c) {
   const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
-  const v = c.value, q = encodeURIComponent(`${name.replace(/\[.*?\]/g, '').trim()} ${num || ''}`.trim());
+  const v = c.value, q = encodeURIComponent(`${name.replace(/\[.*?\]/g, '').trim()} ${num || ''} ${CODES[lang(c)]}`.replace(/\s+/g, ' ').trim());
   const thumb = safeUrl(c.image) || safeUrl(c.ls.find((l) => l.image)?.image);
   const fact = (a, b) => el('div', {}, el('dt', {}, a), el('dd', {}, ...[b].flat()));
   return el('details', { className: c.ls.length ? 'card deal' : 'card', open: S.openCards.includes(key), ontoggle: (e) => toggle('openCards', key, e.target.open) },
@@ -252,6 +252,8 @@ function ctWhy(s) {
 }
 // La lingua si ricava dal nome dell'espansione: senza indicazione la carta è inglese.
 const LANGS = { japanese: 'Giapponese', chinese: 'Cinese', korean: 'Coreano', german: 'Tedesco', french: 'Francese', italian: 'Italiano', spanish: 'Spagnolo' };
+// Codice aggiunto alle ricerche sui siti.
+const CODES = { Inglese: 'en', Giapponese: 'jap', Coreano: 'kr', Cinese: 'cn', Tedesco: 'de', Francese: 'fr', Italiano: 'ita', Spagnolo: 'es' };
 const lang = (c) => LANGS[(c.set || '').toLowerCase().split(' ').find((w) => LANGS[w])] || 'Inglese';
 function sourceText(on) {
   const last = Object.values(S.results).filter((r) => r.sources && r.scanned_at).sort((a, b) => b.scanned_at.localeCompare(a.scanned_at))[0]?.sources || [];
