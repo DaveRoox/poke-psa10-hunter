@@ -34,12 +34,13 @@ Fonti automatiche: eBay e CardTrader, ognuna attiva se la sua chiave è presente
 
 ### PSA_CONFIG
 
-La documentazione PSA è riservata, quindi indirizzo e nomi dei campi non stanno nel codice. Il secret è un JSON: a destra va il nome del campo nella risposta PSA. Se un campo è dentro un altro, separali con un punto (`gruppo.campo`).
+La documentazione PSA è riservata, quindi indirizzo e nomi dei campi non stanno nel codice. Il secret è un JSON: a destra va il nome del campo nella risposta PSA. Se un campo è dentro un altro, separali con un punto (`gruppo.campo`); in un elenco usa la posizione (`elenco.0.campo`).
 
 ```json
 {
   "url": "INDIRIZZO/{cert}",
   "number": "campo del seriale",
+  "valid": "campo vero/falso sulla validità",
   "subject": "campo del nome della carta",
   "card_number": "campo del numero della carta",
   "set": "campo del set o brand",
@@ -49,7 +50,7 @@ La documentazione PSA è riservata, quindi indirizzo e nomi dei campi non stanno
 }
 ```
 
-`number`, `year` e `variety` sono facoltativi: se la risposta non li contiene, togli la riga. Se un nome è sbagliato, nessun seriale viene dato per valido.
+`number`, `valid`, `year` e `variety` sono facoltativi: se la risposta non li contiene, togli la riga. Se un nome è sbagliato, nessun seriale viene dato per valido.
 
 ## Limiti
 

@@ -182,7 +182,10 @@ class Psa:
     @staticmethod
     def pick(data, path):
         for k in path.split("."):
-            data = data.get(k) if isinstance(data, dict) else None
+            if isinstance(data, list):
+                data = data[int(k)] if k.isdigit() and int(k) < len(data) else None
+            else:
+                data = data.get(k) if isinstance(data, dict) else None
         return None if isinstance(data, (dict, list)) else data
 
     def lookup(self, cert):
@@ -212,6 +215,9 @@ class Psa:
         if str(number).lstrip("0") != cert.lstrip("0"):
             return "unavailable", None
         self.answered = True
+        if self.config.get("valid") and self.pick(r, self.config["valid"]) is not True:
+            self.cache[cert] = ("missing", None)
+            return self.cache[cert]
         self.cache[cert] = ("ok", {k: "" if v is None else str(v) for k, v in c.items()})
         return self.cache[cert]
 
@@ -404,7 +410,7 @@ def verify(psa, name, coded, ocr, declared):
             if sure:
                 return "mismatch", num, None, "Il seriale non corrisponde a carta e voto dell'annuncio"
         elif sure:
-            return "missing", num, None, "Il seriale non esiste su PSA"
+            return "missing", num, None, "Il seriale non esiste o non è valido su PSA"
     return "unreadable", None, None, "Seriale non leggibile con certezza nelle foto"
 
 
@@ -465,7 +471,7 @@ def check_declared(psa, name, l):
     if st == "ok":
         l["status"], l["note"] = "mismatch", "Il seriale non corrisponde a carta e voto dell'annuncio"
     elif st == "missing":
-        l["status"], l["note"] = "missing", "Il seriale non esiste su PSA"
+        l["status"], l["note"] = "missing", "Il seriale non esiste o non è valido su PSA"
     return None
 
 

@@ -134,8 +134,8 @@ def test_deal():
     o = S.options("{}")
     assert S.is_deal(800, 1000, o) and not S.is_deal(810, 1000, o) and not S.is_deal(50, 150, o)
 
-CFG = {"url": "https://api.collectors.com/x/{cert}", "number": "a.num", "subject": "a.who", "card_number": "a.no", "set": "a.series", "grade": "g"}
-ANSWER = {"a": {"num": "065821932", "who": "FA/UMBREON VMAX", "no": 215, "series": "POKEMON EVOLVING SKIES"}, "g": 10}
+CFG = {"url": "https://api.collectors.com/x/{cert}", "number": "a.num", "valid": "a.ok", "subject": "a.who.0.n", "card_number": "a.no", "set": "a.series", "grade": "g"}
+ANSWER = {"a": {"num": "065821932", "ok": True, "who": [{"n": "FA/UMBREON VMAX"}], "no": 215, "series": "POKEMON EVOLVING SKIES"}, "g": 10}
 
 def test_psa_client(monkeypatch):
     calls = []
@@ -153,6 +153,8 @@ def test_psa_client(monkeypatch):
     n = len(calls); p.lookup("65821932"); assert len(calls) == n
     assert p.lookup("10000429")[0] == "unavailable" and p.exhausted and "Limite" in p.reason
     p = new(grade="sbagliato"); assert p.lookup("65821932") == ("unavailable", None) and "campi" in p.reason
+    p = new(valid="a.assente"); assert p.lookup("65821932") == ("missing", None)
+    p = new(subject="a.who.3.n"); assert p.lookup("65821932") == ("unavailable", None)
     p = new(number="a.no"); assert p.lookup("65821932") == ("unavailable", None)
     for key, cfg in ((None, None), ("k", ""), ("k", "[]"), ("k", "{x"), ("k", S.json.dumps({**CFG, "url": "https://evil.test/{cert}"}))):
         q = S.Psa(key, cfg); assert q.exhausted and q.reason and q.lookup("65821932") == ("unavailable", None)
