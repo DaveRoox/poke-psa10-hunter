@@ -173,6 +173,7 @@ class Psa:
             ready = ready and self.config["url"].startswith("https://api.collectors.com/") and "{cert}" in self.config["url"]
         except (ValueError, AttributeError, TypeError):
             ready = False
+        print(f"PSA: chiave {'presente' if key else 'assente'}, configurazione {'valida' if ready else 'incompleta' if config else 'assente'}")
         if not key or not ready:
             self.stop("PSA non è ancora collegato: conferma i seriali a mano" if not key
                       else "PSA: il secret PSA_CONFIG manca o è incompleto")
