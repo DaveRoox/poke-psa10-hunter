@@ -59,7 +59,7 @@ Con consegna in Svizzera ogni offerta dall'estero include IVA 8,1% e sdoganament
 ## Limiti
 
 - **Cardmarket** blocca gli accessi automatici e non accetta nuove richieste per la sua API. Le sue offerte non vengono quindi cercate.
-- **Stima PSA**: l'API pubblica di PSA non la fornisce. Il valore usato è la mediana delle vendite. La pagina PSA di ogni seriale è collegata.
+- **Prezzi PSA**: l'API non li fornisce e la pagina dei prezzi richiede l'accesso, quindi c'è solo il link. Il valore usato è la mediana delle vendite. La pagina PSA di ogni seriale è collegata.
 - Un seriale valido può essere copiato su una custodia falsa. Confronta le foto prima di comprare.
 - Il repository è pubblico, quindi lo sono anche i risultati nel branch `data`.
 - I dati PSA servono solo a controllare che un seriale sia valido e corrisponda all'annuncio. Si conserva l'esito, non i dati.

@@ -185,6 +185,7 @@ def test_scan_with_cardtrader(tmp_path, monkeypatch):
     f = str(tmp_path / "i.json"); t = S.CardTrader("t", f); n = len(seen); S.CardTrader("t", f)
     assert len(seen) == n and t.index == {"246723": [9]} and not any("expansion_id=8" in u for u in seen)
     r = S.scan(197, "Umbreon", S.options("{}"), [], None, FakePsa({"65821932": OK}), P(), {"EUR": 1, "USD": 1.1}, t)
+    assert r["cards"][0]["links"] == {"CardTrader": "https://www.cardtrader.com/it/cards/9"} and r["cards"][0]["asks"] == {"CardTrader": 1000}
     assert r["sources"] == ["CardTrader"] and r["cards"][0]["value"]["n"] == 57
     assert [(l["price_eur"], l["status"]) for l in r["cards"][0]["listings"]] == [(1000, "verified"), (1200, "unchecked")]
 

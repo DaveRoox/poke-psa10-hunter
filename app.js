@@ -208,10 +208,21 @@ function listing(id, c, l) {
       l.cert && (l.byMe || l.status === 'unchecked') ? el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: Boolean(l.byMe), onchange: (e) => { toggle('confirmed', ref(l), e.target.checked); render(); } }), 'Su PSA è questa carta, voto 10, come in foto') : null));
 }
 const noPicture = () => el('span', { className: 'thumb none' }, 'Senza immagine');
-// Tutte le fonti del progetto, anche quando non concordano: PokeInvest dà il valore, i mercati il prezzo più basso richiesto.
-function sources(c) {
-  const ask = (name) => (!(c.asks && name in c.asks) ? `${name}: non collegato` : c.asks[name] == null ? `${name}: nessuna offerta` : `${name}: in vendita da ${eur(c.asks[name])}`);
-  return `(PokeInvest: ${eur(c.value.median_eur)}; ${ask('CardTrader')}; ${ask('eBay')}; PSA: solo seriali, nessun prezzo)`;
+// Tutte le fonti del progetto, anche quando non concordano, ognuna con la sua pagina.
+// PokeInvest dà il valore, i mercati il prezzo più basso richiesto. PSA non fornisce prezzi alle app: si apre la sua pagina.
+function sources(id, c, q) {
+  const on = S.results[id]?.sources || [];
+  const ask = (name) => {
+    if (!c.asks) return 'premi Aggiorna';
+    if (!(name in c.asks)) return on.includes(name) ? 'non controllato' : 'non collegato';
+    if (name === 'CardTrader' && !c.links?.CardTrader) return 'carta non in catalogo';
+    return c.asks[name] == null ? 'nessuna PSA 10' : `in vendita da ${eur(c.asks[name])}`;
+  };
+  const item = (name, url, text) => [safeUrl(url) ? link(name, url) : name, `: ${text}`];
+  return [' (', item('PokeInvest', c.page, eur(c.value.median_eur)), '; ',
+    item('CardTrader', c.links?.CardTrader, ask('CardTrader')), '; ',
+    item('eBay', `https://www.ebay.com/sch/i.html?_nkw=${q}%20PSA%2010`, ask('eBay')), '; ',
+    item('PSA', `https://www.psacard.com/auctionprices/search?q=${q}`, 'prezzo sul sito'), ')'].flat();
 }
 function cardView(id, c) {
   const key = `${id}/${c.id}`, name = c.name.replace(/\s*#\S+$/, ''), num = c.name.match(/#(\S+)$/)?.[1];
@@ -223,7 +234,7 @@ function cardView(id, c) {
       el('div', { className: 'who' }, el('h3', {}, name, num ? ` #${num}` : ''), el('p', {}, [c.set, c.ls.length ? `${c.ls.length} ${c.ls.length === 1 ? 'offerta' : 'offerte'}` : 'nessuna offerta conveniente'].filter(Boolean).join(' · '))),
       el('div', { className: 'gain' }, !c.ls.length ? [el('b', {}, eur(c.value.median_eur)), el('small', {}, 'valore')] : [el('b', { className: c.best > 0 ? 'pos' : 'neg' }, c.best == null ? '–' : eur(c.best, true)), el('small', {}, 'margine')])),
     el('dl', { className: 'facts' },
-      v ? fact('Valore PSA 10', [el('b', {}, eur(v.median_eur)), ` ${sources(c)}`]) : fact('Valore PSA 10', 'nessuna vendita recente'),
+      v ? fact('Valore PSA 10', [el('b', {}, eur(v.median_eur)), ...sources(id, c, q)]) : fact('Valore PSA 10', 'nessuna vendita recente'),
       v ? fact('Intervallo', `${eur(v.low_eur)} – ${eur(v.high_eur)}`) : null,
       v ? fact('Vendite', v.from ? `${v.n}, ${day(v.from)} – ${day(v.to)}` : `${v.n}${v.days ? ` in ${v.days} giorni` : ''}`) : null,
       v?.sources?.length ? fact('Dove', v.sources.map(([k, n]) => `${k} ${n}`).join(', ')) : null,
@@ -243,8 +254,10 @@ function ctWhy(s) {
 const LANGS = { japanese: 'Giapponese', chinese: 'Cinese', korean: 'Coreano', german: 'Tedesco', french: 'Francese', italian: 'Italiano', spanish: 'Spagnolo' };
 const lang = (c) => LANGS[(c.set || '').toLowerCase().split(' ').find((w) => LANGS[w])] || 'Inglese';
 function sourceText(on) {
-  const off = ['CardTrader', 'eBay'].filter((x) => !on.includes(x));
-  return `${on.length ? `Cercato in automatico su ${on.join(' e ')}.` : 'Nessun sito di vendita collegato: le offerte non vengono ancora cercate.'}${off.length ? ` Da collegare: ${off.join(' e ')}.` : ''} Cardmarket non permette la ricerca automatica.`;
+  const last = Object.values(S.results).filter((r) => r.sources && r.scanned_at).sort((a, b) => b.scanned_at.localeCompare(a.scanned_at))[0]?.sources || [];
+  const off = ['CardTrader', 'eBay'].filter((x) => !on.includes(x)), old = off.filter((x) => last.includes(x)), no = off.filter((x) => !last.includes(x));
+  return [on.length ? `Cercato in automatico su ${on.join(' e ')}.` : '', old.length ? `Premi Aggiorna per cercare anche su ${old.join(' e ')}.` : '',
+    no.length ? `Non ancora collegato: ${no.join(' e ')}.` : '', 'Cardmarket non permette la ricerca automatica.'].filter(Boolean).join(' ');
 }
 function targetView(id) {
   const r = S.results[id], p = S.pending[id], every = view(id).filter((c) => c.ls.length || c.value?.median_eur >= S.settings.min_value);

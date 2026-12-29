@@ -550,12 +550,14 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                     pool[c["id"]] = c
         for c in sorted(pool.values(), key=lambda c: -c["psa_10_usd"])[:40]:
             raw = pi.value(c["id"])
-            v, found, asks = in_eur(raw, rates), [], {}
+            v, found, asks, links = in_eur(raw, rates), [], {}, {}
             if not v or v["median_eur"] < opt["min_value"]:
                 continue
             if ct:
                 try:
                     every = ct.offers(c, raw["tcg"], rates)
+                    ids = ct.index.get(str(raw["tcg"]), [])
+                    links["CardTrader"] = f"https://www.cardtrader.com/it/cards/{ids[0]}" if ids else None
                     asks["CardTrader"] = min((o["price_eur"] for o in every), default=None)
                     offers = [o for o in every if is_deal(o["price_eur"], v["median_eur"], opt)]
                     ct.seen["prezzo non conveniente"] += len(every) - len(offers)
@@ -572,7 +574,7 @@ def leads(pi, name, opt, rates, warnings, ct=None, psa=None):
                 except ApiError as e:
                     warnings.append("CardTrader: " + ("token non valido, controlla CARDTRADER_TOKEN" if e.status in (401, 403) else f"ricerca non riuscita (HTTP {e.status})"))
                     ct = None
-            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "image": preview(raw["tcg"]) or sibling_picture(pi, c) or (ct.picture(c) if ct else None), "value": v, "asks": asks,
+            out.append({"id": c["id"], "name": c["name"], "set": c["set"], "page": c["page_url"], "image": preview(raw["tcg"]) or sibling_picture(pi, c) or (ct.picture(c) if ct else None), "value": v, "asks": asks, "links": links,
                         "listings": found, "lead": True})
     except ApiError as e:
         warnings.append("PokeInvest: dati non disponibili" + (" (chiave non valida o limite esaurito)" if e.status in (401, 403, 429) else f" (HTTP {e.status})"))
@@ -676,7 +678,7 @@ def scan(pid, name, opt, manual, ebay, psa, pi, rates, ct=None):
         if c["id"] in cards:
             old = cards[c["id"]]
             old["listings"] += c["listings"]
-            old["asks"] = c["asks"]
+            old["asks"], old["links"] = c["asks"], c["links"]
             old["value"], old["image"] = old["value"] or c["value"], old["image"] or c["image"]
         else:
             cards[c["id"]] = c
